@@ -1,0 +1,421 @@
+import { computed, reactive, watch } from 'vue'
+import { imageHasOpaqueEdges } from './core/alpha'
+import { newLayer, uid } from './core/defaults'
+import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
+import { matchPhotos } from './core/photos'
+import type { Assets, ImageInfo } from './core/render'
+import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
+import * as storage from './core/storage'
+import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template } from './core/types'
+
+export interface PhotoFileMeta { name: string; size: number; width: number; height: number; opaque: boolean }
+
+export const emptyTemplate = (): Template => ({ width: 1440, height: 2160, layers: [], assets: [], fonts: [] })
+
+export const state = reactive({
+  template: emptyTemplate(),
+  headers: [] as string[],
+  rawRows: [] as Record<string, string>[],
+  awardRows: [] as ParsedRoster['awardRows'],
+  idColumn: null as string | null,
+  nameColumn: null as string | null,
+  rosterName: '',
+  photoFiles: [] as PhotoFileMeta[],
+  overrides: {} as Record<string, PersonOverrides>,
+  currentPersonId: '',
+  selectedLayerId: '',
+  solo: false,
+  tab: 'layers' as 'layers' | 'data' | 'issues',
+  /** 0 = 自動縮放到視窗 */
+  zoom: 0,
+  /** 圖片、字型載入完成就加一，通知畫布重畫 */
+  imageVersion: 0,
+  ready: false,
+})
+
+/** 不放進響應式系統的大物件 */
+const runtime = {
+  assetBlobs: new Map<string, Blob>(),
+  assetImages: new Map<string, ImageInfo>(),
+  photoBlobs: new Map<string, Blob>(),
+  photoImages: new Map<string, ImageInfo>(),
+  fontBlobs: new Map<string, Blob>(),
+}
+
+const built = computed(() => buildPeople(state.rawRows, state.awardRows, state.idColumn, state.nameColumn))
+export const people = computed<Person[]>(() => built.value.people)
+export const orphanAwards = computed(() => built.value.orphanAwards)
+export const photoMatch = computed(() => matchPhotos(people.value, state.photoFiles.map((f) => f.name)))
+export const currentPerson = computed(() => people.value.find((p) => p.id === state.currentPersonId) ?? people.value[0])
+export const selectedLayer = computed(() => state.template.layers.find((l) => l.id === state.selectedLayerId))
+
+export const assets: Assets = {
+  image: (id) => runtime.assetImages.get(id),
+  photo: (pid) => {
+    const f = photoMatch.value.byPerson[pid]
+    return f ? runtime.photoImages.get(f) : undefined
+  },
+}
+export const photoMeta = (pid: string) => {
+  const f = photoMatch.value.byPerson[pid]
+  return f ? state.photoFiles.find((x) => x.name === f) : undefined
+}
+export const assetInfo = (id: string) => runtime.assetImages.get(id)
+
+const urlCache = new Map<string, string>()
+/** 圖片素材的預覽網址（每張只建一次） */
+export const assetUrl = (id: string) => {
+  const b = runtime.assetBlobs.get(id)
+  if (!b) return ''
+  if (!urlCache.has(id)) urlCache.set(id, URL.createObjectURL(b))
+  return urlCache.get(id)!
+}
+
+// ---------- 圖層 ----------
+export function addLayer(type: LayerType): Layer {
+  const l = newLayer(type, state.template.width, state.template.height)
+  const n = state.template.layers.filter((x) => x.type === type).length + 1
+  l.name = `${l.name}${n > 1 ? ` ${n}` : ''}`
+  state.template.layers.push(l)
+  state.selectedLayerId = l.id
+  return l
+}
+
+export function removeLayer(id: string) {
+  const i = state.template.layers.findIndex((l) => l.id === id)
+  if (i < 0) return
+  state.template.layers.splice(i, 1)
+  if (state.selectedLayerId === id) state.selectedLayerId = ''
+}
+
+/** dir = 1 往上（畫面更前面）、-1 往下 */
+export function moveLayer(id: string, dir: 1 | -1) {
+  const ls = state.template.layers
+  const i = ls.findIndex((l) => l.id === id)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= ls.length) return
+  ;[ls[i], ls[j]] = [ls[j], ls[i]]
+}
+
+/** 拖曳排序：把 id 這層放到 targetId 這層的位置 */
+export function reorderLayer(id: string, targetId: string) {
+  const ls = state.template.layers
+  const from = ls.findIndex((l) => l.id === id)
+  const to = ls.findIndex((l) => l.id === targetId)
+  if (from < 0 || to < 0 || from === to) return
+  const [m] = ls.splice(from, 1)
+  ls.splice(to, 0, m)
+}
+
+export function duplicateLayer(id: string) {
+  const l = state.template.layers.find((x) => x.id === id)
+  if (!l) return
+  const c = JSON.parse(JSON.stringify(l)) as Layer
+  c.id = uid()
+  c.name = `${l.name} 複本`
+  c.x += 30
+  c.y += 30
+  const i = state.template.layers.indexOf(l)
+  state.template.layers.splice(i + 1, 0, c)
+  state.selectedLayerId = c.id
+}
+
+// ---------- 圖片素材與字型 ----------
+export async function addAssetFile(file: Blob, name: string): Promise<string> {
+  const id = uid('a')
+  const info = await decodeImage(file)
+  runtime.assetBlobs.set(id, file)
+  runtime.assetImages.set(id, info)
+  state.template.assets.push({ id, name, mime: file.type || 'image/png' })
+  await storage.putBlob(`asset:${id}`, file)
+  state.imageVersion++
+  return id
+}
+
+/** 把圖片放進選中的圖片圖層（或獎牌底圖），回傳 asset id */
+export async function setLayerImage(layerId: string, file: File) {
+  const l = state.template.layers.find((x) => x.id === layerId)
+  if (!l || l.type !== 'image') return
+  const id = await addAssetFile(file, file.name)
+  const info = runtime.assetImages.get(id)!
+  const wasEmpty = !l.assetId
+  l.assetId = id
+  if (wasEmpty) {
+    const s = Math.min(state.template.width / info.width, state.template.height / info.height, 1)
+    if (l.width === state.template.width && l.height === state.template.height) {
+      l.width = Math.round(info.width * s)
+      l.height = Math.round(info.height * s)
+      if (s < 1 || info.width > state.template.width) { l.x = 0; l.y = 0 }
+    }
+    if (l.name.startsWith('圖片')) l.name = file.name.replace(/\.[^.]+$/, '')
+  }
+}
+
+export async function addImageLayerFromFile(file: File) {
+  const l = addLayer('image') as Layer & { type: 'image' }
+  const id = await addAssetFile(file, file.name)
+  const info = runtime.assetImages.get(id)!
+  l.assetId = id
+  l.name = file.name.replace(/\.[^.]+$/, '')
+  // 與畫布同尺寸（或更大）的圖當作整張底圖，其餘保持原尺寸置中偏上
+  if (info.width >= state.template.width * 0.95 && info.height >= state.template.height * 0.95) {
+    l.x = 0; l.y = 0; l.width = state.template.width; l.height = state.template.height
+    l.locked = true // 整張底圖先鎖住，才不會在畫面上點不到後面的東西
+  } else {
+    const s = Math.min(1, state.template.width / info.width)
+    l.width = Math.round(info.width * s)
+    l.height = Math.round(info.height * s)
+    l.x = Math.round((state.template.width - l.width) / 2)
+    l.y = 40
+  }
+  return l
+}
+
+export async function addFont(file: File): Promise<FontMeta> {
+  const family = `上傳字型-${uid('f').slice(2)}`
+  const buf = await file.arrayBuffer()
+  const face = new FontFace(family, buf)
+  await face.load()
+  document.fonts.add(face)
+  const meta: FontMeta = { family, name: file.name, mime: file.type || 'font/ttf' }
+  const blob = new Blob([buf], { type: meta.mime })
+  runtime.fontBlobs.set(family, blob)
+  state.template.fonts.push(meta)
+  await storage.putBlob(`font:${family}`, blob)
+  state.imageVersion++
+  return meta
+}
+
+async function registerFont(meta: FontMeta, blob: Blob) {
+  const face = new FontFace(meta.family, await blob.arrayBuffer())
+  await face.load()
+  document.fonts.add(face)
+  runtime.fontBlobs.set(meta.family, blob)
+}
+
+// ---------- 名單與照片 ----------
+export function applyRoster(r: ParsedRoster, fileName: string) {
+  state.headers = r.headers
+  state.rawRows = r.rows
+  state.awardRows = r.awardRows
+  state.idColumn = r.idColumn
+  state.nameColumn = r.nameColumn
+  state.rosterName = fileName
+  state.overrides = {}
+  state.currentPersonId = people.value[0]?.id ?? ''
+}
+
+export async function importRosterFile(file: File) {
+  applyRoster(await readRosterFile(file), file.name)
+}
+
+export async function addPhotoFiles(files: File[]) {
+  const imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
+  for (const f of imgs) {
+    const info = await decodeImage(f)
+    const meta: PhotoFileMeta = { name: f.name, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) }
+    runtime.photoBlobs.set(f.name, f)
+    runtime.photoImages.set(f.name, info)
+    const i = state.photoFiles.findIndex((x) => x.name === f.name)
+    if (i >= 0) state.photoFiles[i] = meta
+    else state.photoFiles.push(meta)
+    await storage.putBlob(`photo:${f.name}`, f)
+  }
+  state.imageVersion++
+  return imgs.length
+}
+
+export async function removePhoto(name: string) {
+  runtime.photoBlobs.delete(name)
+  runtime.photoImages.delete(name)
+  state.photoFiles = state.photoFiles.filter((f) => f.name !== name)
+  state.imageVersion++
+  await storage.delBlob(`photo:${name}`)
+}
+
+export async function removeAllPhotos() {
+  const names = state.photoFiles.map((f) => f.name)
+  runtime.photoBlobs.clear()
+  runtime.photoImages.clear()
+  state.photoFiles = []
+  state.imageVersion++
+  for (const n of names) await storage.delBlob(`photo:${n}`)
+}
+
+// ---------- 換人與單人微調 ----------
+export function gotoPerson(id: string) {
+  state.currentPersonId = id
+}
+
+export function personOverrides(id: string): PersonOverrides | undefined {
+  return state.overrides[id]
+}
+
+export function setOverride(personId: string, layerId: string, ov: BoxOverride) {
+  state.overrides[personId] = { ...(state.overrides[personId] ?? {}), [layerId]: ov }
+}
+
+export function resetOverrides(personId: string) {
+  delete state.overrides[personId]
+}
+
+export const hasOverride = (personId: string) => !!state.overrides[personId] && Object.keys(state.overrides[personId]).length > 0
+
+// ---------- 模板檔 ----------
+const FILE_APP = 'batch-template'
+
+export async function templateToFile(): Promise<string> {
+  const assetsOut = []
+  for (const a of state.template.assets) {
+    const blob = runtime.assetBlobs.get(a.id)
+    if (blob) assetsOut.push({ ...a, data: await blobToDataUrl(blob) })
+  }
+  const fontsOut = []
+  for (const f of state.template.fonts) {
+    const blob = runtime.fontBlobs.get(f.family)
+    if (blob) fontsOut.push({ ...f, data: await blobToDataUrl(blob) })
+  }
+  return JSON.stringify({ app: FILE_APP, version: 1, template: { ...JSON.parse(JSON.stringify(state.template)), assets: assetsOut, fonts: fontsOut } })
+}
+
+export async function templateFromFile(text: string) {
+  let obj: any
+  try { obj = JSON.parse(text) } catch { throw new Error('這個檔案不是模板檔') }
+  if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
+  const t = obj.template
+  await clearTemplateBlobs()
+  const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [] }
+  for (const a of t.assets ?? []) {
+    const blob = dataUrlToBlob(a.data)
+    runtime.assetBlobs.set(a.id, blob)
+    runtime.assetImages.set(a.id, await decodeImage(blob))
+    next.assets.push({ id: a.id, name: a.name, mime: a.mime })
+    await storage.putBlob(`asset:${a.id}`, blob)
+  }
+  for (const f of t.fonts ?? []) {
+    const blob = dataUrlToBlob(f.data)
+    await registerFont(f, blob)
+    next.fonts.push({ family: f.family, name: f.name, mime: f.mime })
+    await storage.putBlob(`font:${f.family}`, blob)
+  }
+  state.selectedLayerId = ''
+  state.overrides = {}
+  state.template = next // 圖與字型都就緒才換上，畫面不會看到做到一半的模板
+  state.imageVersion++
+}
+
+async function clearTemplateBlobs() {
+  for (const a of state.template.assets) await storage.delBlob(`asset:${a.id}`)
+  for (const f of state.template.fonts) await storage.delBlob(`font:${f.family}`)
+  runtime.assetBlobs.clear()
+  runtime.assetImages.clear()
+}
+
+// ---------- 自動存檔 ----------
+interface Meta {
+  v: 1
+  template: Template
+  headers: string[]
+  rawRows: Record<string, string>[]
+  awardRows: ParsedRoster['awardRows']
+  idColumn: string | null
+  nameColumn: string | null
+  rosterName: string
+  photoFiles: PhotoFileMeta[]
+  overrides: Record<string, PersonOverrides>
+  currentPersonId: string
+}
+
+function snapshot(): Meta {
+  return JSON.parse(JSON.stringify({
+    v: 1, template: state.template, headers: state.headers, rawRows: state.rawRows, awardRows: state.awardRows,
+    idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, photoFiles: state.photoFiles,
+    overrides: state.overrides, currentPersonId: state.currentPersonId,
+  }))
+}
+
+export async function restore(): Promise<boolean> {
+  try {
+    const meta = await storage.getMeta<Meta>()
+    if (!meta || meta.v !== 1) return false
+    state.template = meta.template
+    for (const a of meta.template.assets) {
+      const b = await storage.getBlob(`asset:${a.id}`)
+      if (b) { runtime.assetBlobs.set(a.id, b); runtime.assetImages.set(a.id, await decodeImage(b)) }
+    }
+    for (const f of meta.template.fonts) {
+      const b = await storage.getBlob(`font:${f.family}`)
+      if (b) await registerFont(f, b)
+    }
+    const photos: PhotoFileMeta[] = []
+    for (const p of meta.photoFiles) {
+      const b = await storage.getBlob(`photo:${p.name}`)
+      if (b) { runtime.photoBlobs.set(p.name, b); runtime.photoImages.set(p.name, await decodeImage(b)); photos.push(p) }
+    }
+    state.photoFiles = photos
+    state.headers = meta.headers
+    state.rawRows = meta.rawRows
+    state.awardRows = meta.awardRows
+    state.idColumn = meta.idColumn
+    state.nameColumn = meta.nameColumn
+    state.rosterName = meta.rosterName
+    state.overrides = meta.overrides
+    state.currentPersonId = meta.currentPersonId
+    state.imageVersion++
+    return true
+  } catch (e) {
+    console.warn('還原自動存檔失敗', e)
+    return false
+  }
+}
+
+let saveTimer: number | undefined
+export function startAutosave() {
+  watch(
+    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName],
+    () => {
+      clearTimeout(saveTimer)
+      saveTimer = window.setTimeout(() => { void storage.putMeta(snapshot()) }, 400)
+    },
+    { deep: true },
+  )
+}
+
+export async function clearEverything() {
+  clearTimeout(saveTimer)
+  await storage.clearAllStorage()
+  runtime.assetBlobs.clear(); runtime.assetImages.clear()
+  runtime.photoBlobs.clear(); runtime.photoImages.clear()
+  runtime.fontBlobs.clear()
+  state.template = emptyTemplate()
+  state.headers = []; state.rawRows = []; state.awardRows = []
+  state.idColumn = null; state.nameColumn = null; state.rosterName = ''
+  state.photoFiles = []
+  state.overrides = {}
+  state.currentPersonId = ''
+  state.selectedLayerId = ''
+  state.solo = false
+  state.imageVersion++
+}
+
+/** 示範與測試用：直接把整套資料放進來（單一入口，避免到處改 state） */
+export async function loadProject(p: {
+  template: Template
+  assetBlobs: Record<string, Blob>
+  roster: ParsedRoster
+  rosterName: string
+  photos: File[]
+}) {
+  await clearEverything()
+  for (const a of p.template.assets) {
+    const b = p.assetBlobs[a.id]
+    runtime.assetBlobs.set(a.id, b)
+    runtime.assetImages.set(a.id, await decodeImage(b))
+    await storage.putBlob(`asset:${a.id}`, b)
+  }
+  await addPhotoFiles(p.photos)
+  applyRoster(p.roster, p.rosterName)
+  state.selectedLayerId = ''
+  state.template = p.template // 最後才放模板：畫面這時才離開首頁，使用者看到的一定是完整的
+  state.imageVersion++
+}

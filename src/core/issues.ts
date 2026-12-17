@@ -1,0 +1,80 @@
+import { ensureFonts, PHOTO_UPSCALE_LIMIT, renderPerson, type Assets } from './render'
+import type { Award, Person, PersonOverrides, Template } from './types'
+import type { PhotoMatch } from './photos'
+
+export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto'
+
+export interface Issue {
+  key: string
+  kind: IssueKind
+  /** 跳到哪個人 */
+  personId?: string
+  /** 跳到哪個圖層 */
+  layerId?: string
+  title: string
+  detail: string
+}
+
+export const ISSUE_LABEL: Record<IssueKind, string> = {
+  missingPhoto: '缺照片',
+  opaquePhoto: '沒去背',
+  lowRes: '照片太小',
+  textOverflow: '文字太長',
+  orphanAward: '獎項對不到人',
+  multiPhoto: '照片對到多人',
+  unusedPhoto: '照片對不到人',
+}
+
+export interface IssueInput {
+  template: Template
+  people: Person[]
+  match: PhotoMatch
+  photoMeta: (personId: string) => { name: string; opaque: boolean; width: number; height: number } | undefined
+  orphanAwards: { id: string; award: Award }[]
+  assets: Assets
+  overrides: Record<string, PersonOverrides>
+  /** 讓出執行權，避免畫面卡住；回傳 false 表示這次檢查已過期，中止 */
+  yieldNow?: () => Promise<boolean>
+}
+
+const nameOf = (p: Person) => `${p.id} ${p.name}`.trim()
+
+/** 所有異常。文字與照片放大倍率直接用 renderPerson 的回報，不另寫一套算法。 */
+export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
+  const out: Issue[] = []
+  const { people, match } = inp
+  for (const id of match.missing) {
+    const p = people.find((x) => x.id === id)!
+    out.push({ key: `missing:${id}`, kind: 'missingPhoto', personId: id, title: nameOf(p), detail: '找不到這個人的照片' })
+  }
+  for (const m of match.multi) {
+    const names = m.personIds.map((id) => people.find((x) => x.id === id)).filter(Boolean).map((p) => p!.name).join('、')
+    out.push({ key: `multi:${m.file}`, kind: 'multiPhoto', personId: m.personIds[0], title: m.file, detail: `同一張照片對到 ${m.personIds.length} 個人：${names}` })
+  }
+  for (const f of match.unused) out.push({ key: `unused:${f}`, kind: 'unusedPhoto', title: f, detail: '這張照片沒有對到名單上的任何人（檔名要以「編號-」開頭，或等於姓名）' })
+  for (const a of inp.orphanAwards) {
+    out.push({ key: `orphan:${a.id}:${a.award.top}${a.award.bottom}`, kind: 'orphanAward', title: `編號 ${a.id || '（空白）'}`, detail: `獎項「${a.award.top} ${a.award.bottom}」在名單裡找不到這個編號` })
+  }
+  const seenOpaque = new Set<string>()
+  await ensureFonts(inp.template, people)
+  let n = 0
+  for (const p of people) {
+    if (inp.yieldNow && n++ % 8 === 0 && !(await inp.yieldNow())) return null
+    const meta = inp.photoMeta(p.id)
+    if (meta && meta.opaque && !seenOpaque.has(meta.name)) {
+      seenOpaque.add(meta.name)
+      out.push({ key: `opaque:${meta.name}`, kind: 'opaquePhoto', personId: p.id, title: `${nameOf(p)}（${meta.name}）`, detail: '照片四邊都不透明，看起來沒有去背，會擋住背景' })
+    }
+    const { group, report } = renderPerson(inp.template, p, inp.assets, inp.overrides[p.id])
+    for (const s of report.photoScale) {
+      if (s.ratio > PHOTO_UPSCALE_LIMIT) {
+        out.push({ key: `lowres:${p.id}:${s.layerId}`, kind: 'lowRes', personId: p.id, layerId: s.layerId, title: nameOf(p), detail: `照片要放大 ${s.ratio.toFixed(1)} 倍才填滿，會變模糊（建議用更大的照片）` })
+      }
+    }
+    for (const t of report.textOverflow) {
+      out.push({ key: `overflow:${p.id}:${t.layerId}`, kind: 'textOverflow', personId: p.id, layerId: t.layerId, title: nameOf(p), detail: `「${t.layerName}」縮到最小字級還是放不下，請放寬文字框或調低最小字級` })
+    }
+    group.destroy()
+  }
+  return out
+}
