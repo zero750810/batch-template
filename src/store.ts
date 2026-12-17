@@ -1,5 +1,6 @@
 import { computed, reactive, watch } from 'vue'
 import { imageHasOpaqueEdges } from './core/alpha'
+import { boxToOverride, effectiveBox } from './core/box'
 import { newLayer, uid } from './core/defaults'
 import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
 import { matchPhotos } from './core/photos'
@@ -90,6 +91,27 @@ export function addLayer(type: LayerType): Layer {
   state.selectedLayerId = l.id
   // 回傳放進狀態後的「響應式」那份，之後改它畫面才會跟著更新
   return state.template.layers[state.template.layers.length - 1]
+}
+
+export type AlignHow = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom'
+const r1 = (n: number) => Math.round(n * 10) / 10
+
+/** 對齊畫面。一般模式改模板；單人微調模式下，照片框與獎牌組改成存進該人的覆寫（其他圖層不適用）。 */
+export function alignLayer(l: Layer, how: AlignHow) {
+  const W = state.template.width, H = state.template.height
+  const person = currentPerson.value
+  const anchor = l.type === 'photo' ? 'bottom-center' : l.type === 'medal' ? 'center' : null
+  const solo = state.solo && person && anchor
+  const cur = solo ? effectiveBox(l, state.overrides[person!.id]?.[l.id], anchor!) : { x: l.x, y: l.y, width: l.width, height: l.height }
+  const next = { ...cur }
+  if (how === 'left') next.x = 0
+  if (how === 'hcenter') next.x = (W - cur.width) / 2
+  if (how === 'right') next.x = W - cur.width
+  if (how === 'top') next.y = 0
+  if (how === 'vcenter') next.y = (H - cur.height) / 2
+  if (how === 'bottom') next.y = H - cur.height
+  if (solo) setOverride(person!.id, l.id, boxToOverride(l, next, anchor!))
+  else { l.x = r1(next.x); l.y = r1(next.y) }
 }
 
 const CAP = 100

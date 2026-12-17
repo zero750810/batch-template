@@ -49,9 +49,11 @@ export function newLayer(type: Layer['type'], canvasW: number, canvasH: number):
     case 'medal': {
       const l: MedalLayer = {
         ...base, type, name: '獎牌組', x: canvasW * 0.02, y: canvasH * 0.79, width: canvasW * 0.96, height: canvasH * 0.2,
-        maxPerRow: 5, gap: 20, maxSize: canvasW * 0.37,
+        maxPerRow: 5, gap: 20, maxSize: 0,
         medal: { bgAssetId: null, width: 300, height: 210, ...defaultSlots() },
       }
+      // 單顆最大寬度：獎牌區寬的約 30%，且不超過設計寬度的 1.4 倍，只有 1 顆時才不會變巨大徽章
+      l.maxSize = Math.round(Math.min(l.width * 0.3, l.medal.width * 1.4))
       return l
     }
   }

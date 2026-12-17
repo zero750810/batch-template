@@ -42,7 +42,7 @@ function toggleShadow(v: boolean) { props.st.shadow = v ? { color: 'rgba(0,0,0,0
     </div>
     <div class="grid grid-cols-2 gap-2">
       <div><span class="field-label">粗細</span><n-select size="small" :options="weights" :value="st.fontWeight" @update:value="(v: 400 | 700 | 900) => (st.fontWeight = v)" /></div>
-      <Num label="字級" :value="st.fontSize" :min="4" :step="2" :precision="0" @update:value="(v) => (st.fontSize = v)" />
+      <Num testid="font-size" label="字級" :value="st.fontSize" :min="4" :step="2" :precision="0" @update:value="(v) => (st.fontSize = v)" />
     </div>
     <PaintEditor :paint="st.fill" />
     <div>

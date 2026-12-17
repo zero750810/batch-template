@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
 import type { MedalLayer, SlotSpec } from '../core/types'
-import { addAssetFile, assetInfo, assetUrl, selectedLayer, setLayerImage, state } from '../store'
+import { alignLayer, type AlignHow, addAssetFile, assetInfo, assetUrl, selectedLayer, setLayerImage, state } from '../store'
 import Icon from './Icon.vue'
 import Num from './Num.vue'
 import TextStyleEditor from './TextStyleEditor.vue'
@@ -51,6 +51,14 @@ const slots = (m: MedalLayer): { key: 'top' | 'bottom' | 'tag'; label: string; s
   { key: 'bottom', label: '下行文字（「下行」欄）', slot: m.medal.bottom },
   { key: 'tag', label: '小標籤（「小標籤」欄，空白就不畫）', slot: m.medal.tag },
 ]
+const aligns: { how: AlignHow; tip: string; line: string; box: Record<string, number> }[] = [
+  { how: 'left', tip: '靠左（貼齊畫面左邊）', line: 'M2 2v12', box: { x: 4, y: 4, width: 8, height: 3.5 } },
+  { how: 'hcenter', tip: '水平置中', line: 'M8 2v12', box: { x: 3.5, y: 4.5, width: 9, height: 3 } },
+  { how: 'right', tip: '靠右（貼齊畫面右邊）', line: 'M14 2v12', box: { x: 4, y: 4, width: 8, height: 3.5 } },
+  { how: 'top', tip: '靠上（貼齊畫面上方）', line: 'M2 2h12', box: { x: 4, y: 4, width: 3.5, height: 8 } },
+  { how: 'vcenter', tip: '垂直置中', line: 'M2 8h12', box: { x: 4.5, y: 3.5, width: 3, height: 9 } },
+  { how: 'bottom', tip: '靠下（貼齊畫面下方）', line: 'M2 14h12', box: { x: 4, y: 4, width: 3.5, height: 8 } },
+]
 const pct = (v: number) => Math.round(v * 1000) / 10
 </script>
 
@@ -76,6 +84,15 @@ const pct = (v: number) => Math.round(v * 1000) / 10
       </div>
 
       <div class="section-title">位置與大小</div>
+      <div v-if="!state.solo || l.type === 'photo' || l.type === 'medal'" class="mb-2" data-testid="align-row">
+        <span class="field-label">對齊畫面</span>
+        <div class="inline-flex overflow-hidden rounded-md border border-line bg-white">
+          <button v-for="a in aligns" :key="a.how" class="grid h-7 w-8 place-items-center border-r border-line text-muted last:border-r-0 hover:bg-accent-soft hover:text-ink" :title="a.tip" :aria-label="a.tip" :data-testid="`align-${a.how}`" @click="alignLayer(l!, a.how)">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path :d="a.line" /><rect v-bind="a.box" rx="1" /></svg>
+          </button>
+        </div>
+      </div>
+      <p v-else class="mb-2 text-[12px] text-muted">「只調這個人」時，只有照片框和獎牌組可以對齊畫面。</p>
       <div class="grid grid-cols-2 gap-2">
         <Num label="左邊距離" :value="l.x" @update:value="(v) => (l!.x = v)" testid="prop-x" />
         <Num label="上方距離" :value="l.y" @update:value="(v) => (l!.y = v)" testid="prop-y" />
