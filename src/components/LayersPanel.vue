@@ -10,6 +10,7 @@ const message = useMessage()
 const imgInput = ref<HTMLInputElement>()
 const dragId = ref('')
 const overId = ref('')
+const editingId = ref('')
 
 const rows = computed(() => [...state.template.layers].reverse())
 const icon = (t: LayerType) => ({ image: 'image', photo: 'user', text: 'type', medal: 'medal' })[t]
@@ -72,7 +73,8 @@ function onDrop(target: string) {
           <div class="flex h-9 items-center gap-1.5 pl-1 pr-1">
             <span class="cursor-grab text-[#b6ab93]" title="拖曳可調整上下順序"><Icon name="grip" :size="14" /></span>
             <span class="text-muted"><Icon :name="icon(l.type)" :size="15" /></span>
-            <span class="min-w-0 flex-1 truncate text-[13px]" :class="!l.visible ? 'text-muted line-through' : ''" :title="`${l.name}（${typeLabel(l.type)}）`">{{ l.name }}</span>
+            <input v-if="editingId === l.id" class="min-w-0 flex-1 rounded border border-accent bg-white px-1 text-[13px] outline-none" :value="l.name" data-testid="rename-input" autofocus @click.stop @vue:mounted="({ el }: { el: HTMLInputElement }) => el.select()" @keydown.enter="($event.target as HTMLInputElement).blur()" @keydown.esc="editingId = ''" @blur="(e) => { const v = (e.target as HTMLInputElement).value.trim(); if (editingId === l.id && v) l.name = v; editingId = '' }" />
+            <span v-else class="min-w-0 flex-1 truncate text-[13px]" :class="!l.visible ? 'text-muted line-through' : ''" :title="`${l.name}（${typeLabel(l.type)}）雙擊可改名`" @dblclick.stop="editingId = l.id">{{ l.name }}</span>
             <button class="btn btn-sm btn-icon border-transparent bg-transparent" :title="l.visible ? '隱藏' : '顯示'" :data-testid="`vis-${l.name}`" @click.stop="l.visible = !l.visible"><Icon :name="l.visible ? 'eye' : 'eye-off'" :size="15" /></button>
             <button class="btn btn-sm btn-icon border-transparent bg-transparent" :title="l.locked ? '解除鎖定' : '鎖定（畫面上點不到、拖不動）'" :data-testid="`lock-${l.name}`" @click.stop="l.locked = !l.locked"><Icon :name="l.locked ? 'lock' : 'unlock'" :size="15" /></button>
           </div>

@@ -35,7 +35,7 @@ export function newLayer(type: Layer['type'], canvasW: number, canvasH: number):
     case 'image':
       return { ...base, type, name: '圖片', assetId: null, x: 0, y: 0, width: canvasW, height: canvasH }
     case 'photo': {
-      const l: PhotoLayer = { ...base, type, name: '人像照片', x: canvasW * 0.2, y: canvasH * 0.08, width: canvasW * 0.6, height: canvasH * 0.55 }
+      const l: PhotoLayer = { ...base, type, name: '人像照片', x: Math.round(canvasW * 0.125), y: Math.round(canvasH * 0.05), width: Math.round(canvasW * 0.75), height: Math.round(canvasH * 0.6) }
       return l
     }
     case 'text': {

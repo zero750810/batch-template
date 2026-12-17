@@ -6,7 +6,7 @@ import { defaultSlots, defaultTextStyle } from './defaults'
 import { demoSheets } from './demo-roster'
 import { parseSheets } from './roster'
 import type { Layer, Paint, Template, TextLayer } from './types'
-import { loadProject } from '../store'
+import { loadProject, withBusy } from '../store'
 
 const W = 1440
 const H = 2160
@@ -212,55 +212,55 @@ function drawSilhouette(i: number): HTMLCanvasElement {
   const hair = HAIRS[(i * 5) % HAIRS.length]
   const v = i % 6
   const cx = 500
-  const hairBack = () => {
+  const path = (d: string, fill: string | CanvasGradient) => { ctx.fillStyle = fill; ctx.fill(new Path2D(d)) }
+  const hairFill = (() => { const g = ctx.createLinearGradient(0, 240, 0, 700); g.addColorStop(0, hair); g.addColorStop(1, hair); return g })()
+
+  // 長髮、鮑伯頭、髮髻的後半部（在身體後面或肩上）
+  if (v === 3) { ctx.fillStyle = hair; ctx.beginPath(); ctx.arc(cx, 235, 74, 0, Math.PI * 2); ctx.fill() }
+  if (v === 5) {
     ctx.fillStyle = hair
-    if (v === 1) { ctx.beginPath(); ctx.ellipse(cx, 470, 215, 300, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(cx - 215, 470, 430, 330) }
-    if (v === 2) { ctx.beginPath(); ctx.ellipse(cx, 480, 205, 250, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(cx - 205, 470, 410, 140) }
-    if (v === 3) { ctx.beginPath(); ctx.arc(cx, 200, 88, 0, Math.PI * 2); ctx.fill() }
-    if (v === 5) { for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 170, 440 + Math.sin(a) * 200, 62, 0, Math.PI * 2); ctx.fill() } }
+    for (let k = 0; k <= 14; k++) {
+      const a = Math.PI + (k / 14) * Math.PI
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 185, 470 + Math.sin(a) * 215, 52, 0, Math.PI * 2); ctx.fill()
+    }
+    for (const sx of [-1, 1]) for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(cx + sx * 190, 500 + k * 55, 48, 0, Math.PI * 2); ctx.fill() }
   }
-  hairBack()
-  // 肩膀與西裝
-  const sg = ctx.createLinearGradient(0, 780, 0, h)
-  sg.addColorStop(0, suit)
-  sg.addColorStop(1, '#0d0f13')
-  ctx.fillStyle = sg
-  ctx.beginPath()
-  ctx.moveTo(30, h)
-  ctx.bezierCurveTo(30, 930, 170, 840, 360, 800)
-  ctx.lineTo(640, 800)
-  ctx.bezierCurveTo(830, 840, 970, 930, 970, h)
-  ctx.closePath()
-  ctx.fill()
-  // 脖子與領口
+  // 身體：肩膀曲線連到脖子
+  const sg = ctx.createLinearGradient(0, 800, 0, h)
+  sg.addColorStop(0, suit); sg.addColorStop(1, '#0c0e12')
+  path('M20,1200 C20,1000 150,880 380,832 Q500,800 620,832 C850,880 980,1000 980,1200 Z', sg)
+  // 脖子（上方被下巴遮住，下方漸暗像陰影）
+  const ng = ctx.createLinearGradient(0, 660, 0, 840)
+  ng.addColorStop(0, '#b98a64'); ng.addColorStop(0.35, skin); ng.addColorStop(1, skin)
+  path('M448,640 L552,640 L552,808 Q500,868 448,808 Z', ng)
+  // 襯衫領與西裝翻領
+  path('M430,822 Q500,905 570,822 L552,806 Q500,862 448,806 Z', '#f2efe7')
+  path('M430,822 Q500,905 570,822 L500,950 Z', '#f2efe7')
+  path('M425,818 L500,952 L440,1030 Q330,930 372,852 Z', 'rgba(255,255,255,0.07)')
+  path('M575,818 L500,952 L560,1030 Q670,930 628,852 Z', 'rgba(255,255,255,0.07)')
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 3
+  ctx.stroke(new Path2D('M425,818 L500,952 L440,1030')); ctx.stroke(new Path2D('M575,818 L500,952 L560,1030'))
+  if (v % 2 === 0) path('M482,935 L518,935 L528,1010 L500,1040 L472,1010 Z', '#7a1f2b')
+  // 長髮／鮑伯（落在肩上，頭的後面）
+  if (v === 1) path('M330,500 C300,300 400,238 500,238 C610,238 700,300 670,500 C690,640 700,760 690,830 C600,860 400,860 310,830 C300,760 310,640 330,500 Z', hair)
+  if (v === 2) path('M325,520 C300,310 400,250 500,250 C610,250 700,310 675,520 C680,600 672,650 640,668 L360,668 C328,650 320,600 325,520 Z', hair)
+  // 頭與耳朵
+  const hg = ctx.createRadialGradient(cx - 50, 450, 20, cx, 500, 250)
+  hg.addColorStop(0, skin); hg.addColorStop(1, '#c9966c')
   ctx.fillStyle = skin
-  ctx.fillRect(cx - 62, 680, 124, 150)
-  ctx.beginPath(); ctx.moveTo(cx - 62, 790); ctx.lineTo(cx, 900); ctx.lineTo(cx + 62, 790); ctx.closePath(); ctx.fill()
-  ctx.fillStyle = '#f4f1ea'
-  ctx.beginPath(); ctx.moveTo(cx - 90, 800); ctx.lineTo(cx - 12, 905); ctx.lineTo(cx - 62, 960); ctx.lineTo(cx - 150, 860); ctx.closePath(); ctx.fill()
-  ctx.beginPath(); ctx.moveTo(cx + 90, 800); ctx.lineTo(cx + 12, 905); ctx.lineTo(cx + 62, 960); ctx.lineTo(cx + 150, 860); ctx.closePath(); ctx.fill()
-  if (v % 2 === 0) {
-    ctx.fillStyle = '#7a1f2b'
-    ctx.beginPath(); ctx.moveTo(cx - 22, 905); ctx.lineTo(cx + 22, 905); ctx.lineTo(cx + 30, 1080); ctx.lineTo(cx, 1110); ctx.lineTo(cx - 30, 1080); ctx.closePath(); ctx.fill()
-  }
-  // 頭
-  const hg = ctx.createRadialGradient(cx - 40, 420, 20, cx, 480, 230)
-  hg.addColorStop(0, skin)
-  hg.addColorStop(1, '#c9966c')
-  ctx.fillStyle = hg
-  ctx.beginPath(); ctx.ellipse(cx, 480, 152, 192, 0, 0, Math.PI * 2); ctx.fill()
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + sx * 162, 525, 22, 44, 0, 0, Math.PI * 2); ctx.fill() }
+  path('M500,296 C612,296 668,390 664,500 C660,614 600,696 500,696 C400,696 340,614 336,500 C332,390 388,296 500,296 Z', hg)
   // 前髮
-  ctx.fillStyle = hair
-  if (v === 0 || v === 4) { ctx.beginPath(); ctx.ellipse(cx, 360, 160, 120, 0, Math.PI, Math.PI * 2); ctx.fill(); ctx.fillRect(cx - 160, 340, 320, 40) }
-  if (v === 1 || v === 2) { ctx.beginPath(); ctx.ellipse(cx, 380, 160, 110, 0, Math.PI, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.moveTo(cx - 160, 380); ctx.quadraticCurveTo(cx - 20, 290, cx + 150, 400); ctx.lineTo(cx + 160, 380); ctx.lineTo(cx - 160, 380); ctx.fill() }
-  if (v === 3) { ctx.beginPath(); ctx.ellipse(cx, 372, 158, 100, 0, Math.PI, Math.PI * 2); ctx.fill() }
-  if (v === 5) { ctx.beginPath(); ctx.ellipse(cx, 345, 150, 80, 0, Math.PI, Math.PI * 2); ctx.fill() }
-  if (v === 4) {
-    ctx.save()
-    ctx.beginPath(); ctx.ellipse(cx, 480, 152, 192, 0, 0, Math.PI * 2); ctx.clip()
-    ctx.globalAlpha = 0.2; ctx.fillStyle = hair; ctx.fillRect(cx - 160, 560, 320, 140)
-    ctx.restore()
+  const front: Record<number, string> = {
+    0: 'M334,500 C318,330 400,268 500,266 C612,264 688,332 666,500 C656,432 640,392 598,366 C540,398 432,384 392,356 C358,388 342,436 334,500 Z',
+    1: 'M336,490 C326,330 420,278 500,278 C600,278 674,330 664,490 C642,404 590,360 534,350 C470,402 392,424 336,490 Z',
+    2: 'M336,474 C332,340 420,288 500,288 C580,288 668,340 664,474 C622,402 560,376 500,376 C440,376 378,402 336,474 Z',
+    3: 'M338,484 C328,340 410,288 500,288 C590,288 672,340 662,484 C642,402 580,362 500,362 C420,362 358,402 338,484 Z',
+    4: 'M336,500 C334,420 356,374 392,360 C372,420 368,470 374,530 Z M664,500 C666,420 644,374 608,360 C628,420 632,470 626,530 Z',
+    5: 'M346,470 C346,350 420,304 500,304 C580,304 654,350 654,470 C630,400 580,372 500,372 C420,372 370,400 346,470 Z',
   }
+  path(front[v], hairFill)
+  if (v === 4) path('M352,566 C362,664 440,712 500,712 C560,712 638,664 648,566 C622,636 562,658 500,658 C438,658 378,636 352,566 Z', hair)
   return c
 }
 
@@ -269,7 +269,11 @@ const goldPaint = (from: string, to: string, angle = 90): Paint => ({ kind: 'gra
 
 export interface DemoOptions { count?: number }
 
-export async function loadDemo(opts: DemoOptions = {}) {
+export function loadDemo(opts: DemoOptions = {}) {
+  return withBusy('正在準備示範…', () => loadDemoInner(opts))
+}
+
+async function loadDemoInner(opts: DemoOptions) {
   const count = opts.count ?? 12
   await Promise.all([
     document.fonts.load('900 80px "Noto Sans TC"', '2026年度頒獎典禮示範公司台北高雄晨光事業部'),

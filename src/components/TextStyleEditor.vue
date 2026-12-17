@@ -43,9 +43,18 @@ function toggleShadow(v: boolean) { props.st.shadow = v ? { color: 'rgba(0,0,0,0
     <div class="grid grid-cols-2 gap-2">
       <div><span class="field-label">粗細</span><n-select size="small" :options="weights" :value="st.fontWeight" @update:value="(v: 400 | 700 | 900) => (st.fontWeight = v)" /></div>
       <Num label="字級" :value="st.fontSize" :min="4" :step="2" :precision="0" @update:value="(v) => (st.fontSize = v)" />
-      <Num label="最小字級（放不下時縮到這裡）" :value="st.minFontSize" :min="4" :step="2" :precision="0" class="col-span-2" @update:value="(v) => (st.minFontSize = v)" />
     </div>
     <PaintEditor :paint="st.fill" />
+    <div>
+      <span class="field-label">左右對齊</span>
+      <div class="inline-flex overflow-hidden rounded-md border border-line text-[12px]">
+        <button v-for="a in [['left', '靠左'], ['center', '置中'], ['right', '靠右']] as const" :key="a[0]" class="px-2.5 py-1" :class="st.align === a[0] ? 'bg-accent text-white' : 'bg-white'" @click="st.align = a[0]">{{ a[1] }}</button>
+      </div>
+    </div>
+    <details class="rounded-lg border border-line bg-white" data-testid="text-advanced">
+      <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">進階設定（描邊、陰影、字距…）</summary>
+      <div class="space-y-3 border-t border-line p-3">
+      <Num label="字太長時，最小縮到" :value="st.minFontSize" :min="4" :step="2" :precision="0" @update:value="(v) => (st.minFontSize = v)" />
     <div>
       <label class="flex items-center justify-between"><span class="field-label !mb-0">描邊</span><n-switch size="small" :value="!!st.stroke" @update:value="toggleStroke" /></label>
       <div v-if="st.stroke" class="mt-2 grid grid-cols-2 gap-2">
@@ -64,12 +73,6 @@ function toggleShadow(v: boolean) { props.st.shadow = v ? { color: 'rgba(0,0,0,0
     </div>
     <div class="grid grid-cols-2 gap-2">
       <div>
-        <span class="field-label">左右對齊</span>
-        <div class="inline-flex overflow-hidden rounded-md border border-line text-[12px]">
-          <button v-for="a in [['left', '靠左'], ['center', '置中'], ['right', '靠右']] as const" :key="a[0]" class="px-2.5 py-1" :class="st.align === a[0] ? 'bg-accent text-white' : 'bg-white'" @click="st.align = a[0]">{{ a[1] }}</button>
-        </div>
-      </div>
-      <div>
         <span class="field-label">上下對齊</span>
         <div class="inline-flex overflow-hidden rounded-md border border-line text-[12px]">
           <button v-for="a in [['top', '靠上'], ['middle', '置中'], ['bottom', '靠下']] as const" :key="a[0]" class="px-2.5 py-1" :class="st.valign === a[0] ? 'bg-accent text-white' : 'bg-white'" @click="st.valign = a[0]">{{ a[1] }}</button>
@@ -82,5 +85,7 @@ function toggleShadow(v: boolean) { props.st.shadow = v ? { color: 'rgba(0,0,0,0
       <span class="text-[13px]">直排（一個字一行）</span>
       <n-switch size="small" :value="st.vertical" data-testid="vertical-switch" @update:value="(v: boolean) => (st.vertical = v)" />
     </label>
+      </div>
+    </details>
   </div>
 </template>

@@ -74,7 +74,10 @@ function attachTransformer() {
   }
   tr.nodes([node])
   tr.rotateEnabled(!state.solo)
-  tr.keepRatio(layer.type !== 'text' && layer.type !== 'medal')
+  // 單人微調只能等比縮放，所以只留四個角（邊上的把手會拉成不等比）
+  tr.enabledAnchors(state.solo ? ['top-left', 'top-right', 'bottom-left', 'bottom-right'] : ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'])
+  // 單人微調只存一個縮放比例，所以一律等比；一般模式的文字與獎牌區可自由拉寬高
+  tr.keepRatio(state.solo || (layer.type !== 'text' && layer.type !== 'medal'))
   uiLayer.batchDraw()
 }
 
@@ -193,12 +196,12 @@ const soloName = computed(() => currentPerson.value?.name || currentPerson.value
 
 <template>
   <div ref="wrap" class="workspace relative flex h-full w-full flex-col overflow-hidden" @wheel="onWheel">
-    <div v-if="state.solo" class="z-10 flex h-11 shrink-0 items-center justify-center gap-3 bg-gold px-4 text-[13px] text-[#2a1d08]" data-testid="solo-banner">
+    <div v-if="state.solo" class="z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-gold px-4 py-1.5 text-[13px] text-[#2a1d08]" data-testid="solo-banner">
       <Icon name="user" :size="16" />
-      <span class="font-bold">正在單獨調整：{{ soloName }}</span>
-      <span class="opacity-80">拖動照片、縮放獎牌區，只會改變這個人，不影響其他人</span>
-      <button class="btn btn-sm" data-testid="solo-reset" @click="currentPerson && resetOverrides(currentPerson.id)">還原這個人</button>
-      <button class="btn btn-sm" @click="state.solo = false">結束</button>
+      <span class="whitespace-nowrap font-bold">正在單獨調整：{{ soloName }}</span>
+      <span class="hidden opacity-80 min-[1500px]:inline">拖動照片、縮放獎牌區，只會改變這個人，不影響其他人</span>
+      <button class="btn btn-sm shrink-0" data-testid="solo-reset" @click="currentPerson && resetOverrides(currentPerson.id)">還原這個人</button>
+      <button class="btn btn-sm shrink-0" @click="state.solo = false">結束</button>
     </div>
     <div class="relative min-h-0 flex-1 overflow-auto scroll-thin">
       <div class="flex min-h-full min-w-full items-center justify-center p-7">

@@ -105,6 +105,7 @@ test('圖層：新增、隱藏、鎖定、排序、刪除；文字樣式', async
   // 漸層、直排
   await page.getByTestId('paint-gradient').click()
   expect(await bt(page, 's.template.layers.at(-1).style.fill.kind')).toBe('gradient')
+  await page.getByTestId('text-advanced').locator('summary').click()
   await page.getByTestId('vertical-switch').click()
   expect(await bt(page, 's.template.layers.at(-1).style.vertical')).toBe(true)
   // 綁欄位：下拉列出所有欄名

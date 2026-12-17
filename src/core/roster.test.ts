@@ -27,6 +27,13 @@ describe('名單解析', () => {
     expect(people[1].awards).toEqual([])
     expect(orphanAwards.map((o) => o.id)).toEqual(['999'])
   })
+  it('編號欄有空白列：用「第N列」，不會跟真實編號撞號，並標記空白', () => {
+    const r = parseSheets([{ name: '名單', rows: [['編號', '姓名'], ['1', '甲'], ['', '乙'], ['2', '丙']] }])
+    const { people } = buildPeople(r.rows, r.awardRows, r.idColumn, r.nameColumn)
+    expect(people.map((p) => p.id)).toEqual(['1', '第2列', '2'])
+    expect(people.map((p) => !!p.idBlank)).toEqual([false, true, false])
+    expect(new Set(people.map((p) => p.id)).size).toBe(3)
+  })
   it('沒有編號欄時用列號當編號；獎項表排在第一張也能辨認', () => {
     const r = parseSheets([sheets[1], { name: 'Sheet1', rows: [['Name'], ['甲'], ['乙']] }])
     expect(r.headers).toEqual(['Name'])

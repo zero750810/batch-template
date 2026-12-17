@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
-import { addPhotoFiles, gotoPerson, importRosterFile, orphanAwards, people, photoMatch, removeAllPhotos, removePhoto, state } from '../store'
+import { addBoundText, addPhotoFiles, gotoPerson, importRosterFile, orphanAwards, people, photoMatch, removeAllPhotos, removePhoto, state } from '../store'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
 
@@ -12,6 +12,10 @@ const matchedCount = computed(() => Object.keys(photoMatch.value.byPerson).lengt
 const awardCount = computed(() => people.value.reduce((n, p) => n + p.awards.length, 0))
 const photoMetaOf = (name: string) => state.photoFiles.find((f) => f.name === name)
 
+function place(h: string) {
+  addBoundText(h)
+  message.success(`已把「${h}」放到畫面，可以拖動調整`)
+}
 async function onRoster(files: File[]) {
   try {
     await importRosterFile(files[0])
@@ -52,7 +56,13 @@ async function onPhotos(files: File[]) {
         <div><span class="field-label">哪一欄是編號</span><n-select size="small" :options="colOptions" :value="state.idColumn" clearable placeholder="沒有（用列號）" @update:value="(v: string | null) => (state.idColumn = v)" /></div>
         <div><span class="field-label">哪一欄是姓名</span><n-select size="small" :options="colOptions" :value="state.nameColumn" @update:value="(v: string | null) => (state.nameColumn = v)" /></div>
       </div>
-      <div class="mt-2 text-[12px] text-muted">欄位：{{ state.headers.join('、') }}</div>
+      <div class="mt-3 text-[12px] text-muted">按「放到畫面」就會新增一個顯示這一欄的文字：</div>
+      <ul class="mt-1 space-y-1">
+        <li v-for="h in state.headers" :key="h" class="flex items-center gap-2 rounded-md bg-[#f7f3e8] px-2 py-1">
+          <span class="min-w-0 flex-1 truncate text-[13px]" :title="h">{{ h }}</span>
+          <button class="btn btn-sm" :data-testid="`place-${h}`" @click="place(h)"><Icon name="plus" :size="13" />放到畫面</button>
+        </li>
+      </ul>
       <div v-if="orphanAwards.length" class="mt-2 text-[12px] text-danger">有 {{ orphanAwards.length }} 筆獎項的編號對不到人，請看「問題」頁籤</div>
     </div>
 

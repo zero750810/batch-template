@@ -98,6 +98,8 @@ export interface Person {
   /** 名單所有欄位（含編號、姓名），文字圖層用欄名取值 */
   fields: Record<string, string>
   awards: Award[]
+  /** 名單有編號欄，但這一列的編號是空白（編號暫用「第N列」） */
+  idBlank?: boolean
 }
 
 /** 單人微調：相對於模板的位移與縮放 */

@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { loadDemo } from '../core/demo'
-import { state, templateFromFile } from '../store'
+import { state, templateFromFile, withBusy } from '../store'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ blank: [] }>()
@@ -27,7 +27,8 @@ async function onTemplateFile(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   try {
-    await templateFromFile(await f.text())
+    const text = await f.text()
+    await withBusy('正在載入模板檔…', () => templateFromFile(text))
     message.success('已載入模板檔')
   } catch (err) {
     message.error((err as Error).message)

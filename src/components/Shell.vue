@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { loadDemo } from '../core/demo'
 import { startIssueWatcher } from '../issuesStore'
-import { people, restore, startAutosave, state } from '../store'
+import { assetInfo, people, restore, startAutosave, state } from '../store'
 import EditorCanvas from './EditorCanvas.vue'
 import ExportDialog from './ExportDialog.vue'
 import DataPanel from './DataPanel.vue'
@@ -23,7 +23,7 @@ onMounted(async () => {
   startIssueWatcher()
   state.ready = true
   // 給自動化測試用的入口（只讀狀態與載入示範），一般使用不會碰到
-  ;(window as unknown as Record<string, unknown>).__bt = { state, loadDemo, people }
+  ;(window as unknown as Record<string, unknown>).__bt = { state, loadDemo, people, assetInfo }
 })
 
 const tabs = [
@@ -53,6 +53,11 @@ const tabs = [
       </aside>
       <main class="relative min-w-0 flex-1">
         <EditorCanvas />
+        <div v-if="state.busy" class="absolute inset-0 z-30 grid place-items-center bg-[#1c1812]/80 backdrop-blur-[2px]" data-testid="busy" role="status">
+          <div class="flex items-center gap-3 rounded-xl bg-panel px-5 py-3 text-[14px] font-bold shadow-2xl">
+            <span class="h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />{{ state.busy }}
+          </div>
+        </div>
         <Welcome v-if="state.ready && !blank && !state.template.layers.length && !people.length" @blank="blank = true" />
       </main>
       <PropsPanel />

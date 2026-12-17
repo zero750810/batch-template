@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { NDropdown, NSelect, NSwitch, useDialog, useMessage } from 'naive-ui'
 import { issuesState } from '../issuesStore'
-import { clearEverything, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
+import { withBusy, clearEverything, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ export: [] }>()
@@ -64,7 +64,8 @@ async function onTemplateFile(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   try {
-    await templateFromFile(await f.text())
+    const text = await f.text()
+    await withBusy('正在載入模板檔…', () => templateFromFile(text))
     message.success('已載入模板檔')
   } catch (err) {
     message.error((err as Error).message)

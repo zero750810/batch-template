@@ -74,12 +74,12 @@ export function buildPeople(
   idColumn: string | null,
   nameColumn: string | null,
 ): BuiltPeople {
-  const people: Person[] = rows.map((r, i) => ({
-    id: (idColumn ? r[idColumn] : '') || String(i + 1),
-    name: (nameColumn ? r[nameColumn] : '') || '',
-    fields: r,
-    awards: [],
-  }))
+  const people: Person[] = rows.map((r, i) => {
+    const given = idColumn ? (r[idColumn] ?? '').trim() : ''
+    // 有編號欄但這列空白：用「第N列」，不會跟真實編號（通常是數字或代號）撞號
+    const id = given || (idColumn ? `第${i + 1}列` : String(i + 1))
+    return { id, name: (nameColumn ? r[nameColumn] : '') || '', fields: r, awards: [], ...(idColumn && !given ? { idBlank: true } : {}) }
+  })
   const byId = new Map(people.map((p) => [p.id, p]))
   const orphanAwards: BuiltPeople['orphanAwards'] = []
   for (const a of awardRows) {

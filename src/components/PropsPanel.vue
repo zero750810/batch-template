@@ -15,7 +15,19 @@ const tl = computed(() => (l.value?.type === 'text' ? l.value : null))
 const ml = computed(() => (l.value?.type === 'medal' ? l.value : null))
 
 const typeLabel = computed(() => (l.value ? ({ image: '圖片', photo: '照片框', text: '文字', medal: '獎牌組' })[l.value.type] : ''))
-const bindOptions = computed(() => [{ label: '不綁欄位（固定文字）', value: '' }, ...state.headers.map((h) => ({ label: `名單欄位：${h}`, value: h }))])
+const bindOptions = computed(() => [
+  { label: '不綁欄位（固定文字）', value: '' },
+  ...(state.headers.length
+    ? state.headers.map((h) => ({ label: `名單欄位：${h}`, value: h }))
+    : [{ label: '先到「名單與照片」放名單，這裡就會出現欄位', value: '__hint', disabled: true }]),
+])
+function onBind(v: string) {
+  const t = tl.value
+  if (!t) return
+  t.bind = v || null
+  // 名稱還是預設的「文字」「文字 2」就改成欄位名，圖層清單才分得出來
+  if (v && /^文字( \d+)?$/.test(t.name)) t.name = v
+}
 
 async function onImage(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
@@ -90,7 +102,8 @@ const pct = (v: number) => Math.round(v * 1000) / 10
       <template v-else-if="tl">
         <div class="section-title">內容</div>
         <span class="field-label">文字來源</span>
-        <n-select size="small" :options="bindOptions" :value="tl.bind ?? ''" data-testid="bind-select" @update:value="(v: string) => (tl!.bind = v || null)" />
+        <n-select size="small" :options="bindOptions" :value="tl.bind ?? ''" data-testid="bind-select" @update:value="onBind" />
+        <p v-if="!state.headers.length" class="mt-1.5 text-[12px] text-muted">還沒有名單。<button class="text-accent underline" data-testid="goto-data" @click="state.tab = 'data'">到「名單與照片」放名單</button>，這裡就能選欄位。</p>
         <div v-if="!tl.bind" class="mt-2">
           <span class="field-label">固定文字（每個人都一樣）</span>
           <n-input type="textarea" size="small" :autosize="{ minRows: 2, maxRows: 5 }" :value="tl.text" data-testid="text-input" @update:value="(v: string) => (tl!.text = v)" />
@@ -109,7 +122,9 @@ const pct = (v: number) => Math.round(v * 1000) / 10
         </div>
         <p class="mt-2 text-[12px] leading-relaxed text-muted">獎牌依數量自動分列、每列置中、整組在框內上下置中，縮放到放得下為止（不會超過最大寬度）。例如 9 顆、每列最多 5 顆會排成 5＋4；只有 1 顆時會放大置中。</p>
 
-        <div class="section-title">獎牌樣式</div>
+        <details class="mt-4 rounded-lg border border-line bg-white" data-testid="medal-advanced">
+        <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">進階設定：獎牌樣式（底圖、文字位置與字型）</summary>
+        <div class="p-3">
         <div class="mb-2 flex items-center gap-2">
           <button class="btn btn-sm" @click="bgInput?.click()"><Icon name="upload" :size="14" />{{ ml.medal.bgAssetId ? '換底圖' : '上傳獎牌底圖' }}</button>
           <button v-if="ml.medal.bgAssetId" class="btn btn-sm" @click="ml!.medal.bgAssetId = null">改用內建樣式</button>
@@ -135,6 +150,8 @@ const pct = (v: number) => Math.round(v * 1000) / 10
             </div>
             <TextStyleEditor :st="s.slot.style" hide-vertical />
           </div>
+        </details>
+        </div>
         </details>
       </template>
     </template>

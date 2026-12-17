@@ -6,7 +6,7 @@ import { matchPhotos } from './core/photos'
 import type { Assets, ImageInfo } from './core/render'
 import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
 import * as storage from './core/storage'
-import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template } from './core/types'
+import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template, TextLayer } from './core/types'
 
 export interface PhotoFileMeta { name: string; size: number; width: number; height: number; opaque: boolean }
 
@@ -31,7 +31,17 @@ export const state = reactive({
   /** 圖片、字型載入完成就加一，通知畫布重畫 */
   imageVersion: 0,
   ready: false,
+  /** 正在做耗時的事時的說明文字（空字串＝沒有） */
+  busy: '',
 })
+
+/** 耗時動作包起來：畫面上會出現忙碌提示 */
+export async function withBusy<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  if (state.busy) return fn() // 已經有提示了（巢狀呼叫）
+  state.busy = label
+  await new Promise((r) => setTimeout(r, 30)) // 讓提示先畫出來
+  try { return await fn() } finally { state.busy = '' }
+}
 
 /** 不放進響應式系統的大物件 */
 const runtime = {
@@ -78,6 +88,23 @@ export function addLayer(type: LayerType): Layer {
   l.name = `${l.name}${n > 1 ? ` ${n}` : ''}`
   state.template.layers.push(l)
   state.selectedLayerId = l.id
+  // 回傳放進狀態後的「響應式」那份，之後改它畫面才會跟著更新
+  return state.template.layers[state.template.layers.length - 1]
+}
+
+const CAP = 100
+/** 名單頁的「放到畫面」：新增一個綁好欄位的文字圖層，依序往下錯開 */
+export function addBoundText(field: string) {
+  const l = addLayer('text') as TextLayer
+  const n = state.template.layers.filter((x) => x.type === 'text' && x !== l && (x as TextLayer).bind).length
+  l.bind = field
+  l.name = field
+  const h = Math.round(state.template.height * 0.06)
+  l.x = Math.round(state.template.width * 0.08)
+  l.width = Math.round(state.template.width * 0.5)
+  l.height = h
+  l.y = Math.min(state.template.height - h - 20, Math.round(state.template.height * 0.6) + (n % 8) * Math.round(h * 1.15) + Math.floor(n / 8) * CAP)
+  l.style.fontSize = Math.round(h * 0.75)
   return l
 }
 
@@ -206,10 +233,14 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
 }
 
 export async function importRosterFile(file: File) {
-  applyRoster(await readRosterFile(file), file.name)
+  await withBusy('正在讀取名單…', async () => applyRoster(await readRosterFile(file), file.name))
 }
 
 export async function addPhotoFiles(files: File[]) {
+  return withBusy(`正在處理 ${files.length} 張照片…`, () => addPhotoFilesInner(files))
+}
+
+async function addPhotoFilesInner(files: File[]) {
   const imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
   for (const f of imgs) {
     const info = await decodeImage(f)
@@ -283,20 +314,36 @@ export async function templateFromFile(text: string) {
   try { obj = JSON.parse(text) } catch { throw new Error('這個檔案不是模板檔') }
   if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
   const t = obj.template
-  await clearTemplateBlobs()
+  // 先把新檔的圖片與字型全部解開、確認沒問題，才去動舊模板；中途壞掉就原樣保留舊的
   const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [] }
-  for (const a of t.assets ?? []) {
-    const blob = dataUrlToBlob(a.data)
-    runtime.assetBlobs.set(a.id, blob)
-    runtime.assetImages.set(a.id, await decodeImage(blob))
-    next.assets.push({ id: a.id, name: a.name, mime: a.mime })
-    await storage.putBlob(`asset:${a.id}`, blob)
+  const newAssets: { id: string; blob: Blob; info: ImageInfo }[] = []
+  const newFonts: { meta: FontMeta; blob: Blob; face: FontFace }[] = []
+  try {
+    for (const a of t.assets ?? []) {
+      const blob = dataUrlToBlob(a.data)
+      newAssets.push({ id: a.id, blob, info: await decodeImage(blob) })
+      next.assets.push({ id: a.id, name: a.name, mime: a.mime })
+    }
+    for (const f of t.fonts ?? []) {
+      const blob = dataUrlToBlob(f.data)
+      const face = new FontFace(f.family, await blob.arrayBuffer())
+      await face.load()
+      newFonts.push({ meta: f, blob, face })
+      next.fonts.push({ family: f.family, name: f.name, mime: f.mime })
+    }
+  } catch {
+    throw new Error('模板檔裡有圖片或字型壞掉了，沒有載入，你原本的模板沒有變')
   }
-  for (const f of t.fonts ?? []) {
-    const blob = dataUrlToBlob(f.data)
-    await registerFont(f, blob)
-    next.fonts.push({ family: f.family, name: f.name, mime: f.mime })
-    await storage.putBlob(`font:${f.family}`, blob)
+  await clearTemplateBlobs()
+  for (const a of newAssets) {
+    runtime.assetBlobs.set(a.id, a.blob)
+    runtime.assetImages.set(a.id, a.info)
+    await storage.putBlob(`asset:${a.id}`, a.blob)
+  }
+  for (const f of newFonts) {
+    document.fonts.add(f.face)
+    runtime.fontBlobs.set(f.meta.family, f.blob)
+    await storage.putBlob(`font:${f.meta.family}`, f.blob)
   }
   state.selectedLayerId = ''
   state.overrides = {}
