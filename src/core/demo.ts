@@ -293,7 +293,7 @@ async function loadDemoInner(opts: DemoOptions) {
       },
       {
         id: 'l_medal', type: 'medal', name: '獎牌組', x: 25, y: 1712, width: 1390, height: 430, rotation: 0, visible: true, locked: false,
-        maxPerRow: 5, gap: 22, maxHeight: 215, medal: { width: 300, height: 210, ...slots },
+        maxPerRow: 5, gap: 22, maxHeight: 340, medal: { width: 300, height: 210, ...slots },
       },
     ],
   }
