@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NDropdown, NSelect, NSwitch, useDialog, useMessage } from 'naive-ui'
-import { issuesState } from '../issuesStore'
+import { issueCount, issuesState } from '../issuesStore'
 import { withBusy, clearEverything, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
 import Icon from './Icon.vue'
 
@@ -36,7 +36,7 @@ function noPhoto() {
 const steps = computed(() => {
   const hasLayers = state.template.layers.length > 0
   const hasData = people.value.length > 0 && photoMatch.value.missing.length < people.value.length
-  const issues = issuesState.list.length
+  const issues = issueCount.value
   return [
     { n: 1, label: '放模板', done: hasLayers, tab: 'layers' as const },
     { n: 2, label: '放名單與照片', done: hasData, tab: 'data' as const },
@@ -128,9 +128,9 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
           <n-switch size="small" :value="state.solo" :disabled="!currentPerson" data-testid="solo-switch" @update:value="(v: boolean) => (state.solo = v)" />
           <span class="text-[13px] font-bold">只調這個人</span>
         </label>
-        <button class="btn btn-sm" :class="issuesState.list.length ? 'btn-danger' : ''" data-testid="issues-btn" @click="state.tab = 'issues'">
-          <Icon :name="issuesState.list.length ? 'alert' : 'check'" :size="14" />
-          {{ issuesState.computing && !issuesState.checked ? '檢查中…' : issuesState.list.length ? `${issuesState.list.length} 個問題` : '沒有問題' }}
+        <button class="btn btn-sm" :class="issueCount ? 'btn-danger' : ''" data-testid="issues-btn" @click="state.tab = 'issues'">
+          <Icon :name="issueCount ? 'alert' : 'check'" :size="14" />
+          {{ issuesState.computing && !issuesState.checked ? '檢查中…' : issueCount ? `${issueCount} 個問題` : '沒有問題' }}
         </button>
       </div>
     </div>

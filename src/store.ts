@@ -3,6 +3,7 @@ import { imageHasOpaqueEdges } from './core/alpha'
 import { boxToOverride, effectiveBox } from './core/box'
 import { newLayer, uid } from './core/defaults'
 import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
+import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
 import { matchPhotos } from './core/photos'
 import type { Assets, ImageInfo } from './core/render'
 import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
@@ -11,7 +12,7 @@ import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, 
 
 export interface PhotoFileMeta { name: string; size: number; width: number; height: number; opaque: boolean }
 
-export const emptyTemplate = (): Template => ({ width: 1440, height: 2160, layers: [], assets: [], fonts: [] })
+export const emptyTemplate = (): Template => ({ width: 1440, height: 2160, layers: [], assets: [], fonts: [], medals: [] })
 
 export const state = reactive({
   template: emptyTemplate(),
@@ -57,15 +58,31 @@ const built = computed(() => buildPeople(state.rawRows, state.awardRows, state.i
 export const people = computed<Person[]>(() => built.value.people)
 export const orphanAwards = computed(() => built.value.orphanAwards)
 export const photoMatch = computed(() => matchPhotos(people.value, state.photoFiles.map((f) => f.name)))
+/** 正規化後的獎項名稱 → 獎牌圖的 asset id（檔名重複時以排序在前的為準，與 matchMedals 一致） */
+const medalIndex = computed(() => {
+  const m = new Map<string, string>()
+  const sorted = [...state.template.medals].sort((a, b) => a.file.localeCompare(b.file, 'zh-Hant'))
+  for (const x of sorted) {
+    const k = normalizeMedalName(stemOf(x.file))
+    if (!m.has(k)) m.set(k, x.id)
+  }
+  return m
+})
+export const medalMatch = computed(() => matchMedals(people.value, state.template.medals.map((m) => m.file)))
 export const currentPerson = computed(() => people.value.find((p) => p.id === state.currentPersonId) ?? people.value[0])
 export const selectedLayer = computed(() => state.template.layers.find((l) => l.id === state.selectedLayerId))
 
 export const assets: Assets = {
+  medal: () => undefined,
   image: (id) => runtime.assetImages.get(id),
   photo: (pid) => {
     const f = photoMatch.value.byPerson[pid]
     return f ? runtime.photoImages.get(f) : undefined
   },
+}
+assets.medal = (name) => {
+  const id = medalIndex.value.get(normalizeMedalName(name))
+  return id ? runtime.assetImages.get(id) : undefined
 }
 export const photoMeta = (pid: string) => {
   const f = photoMatch.value.byPerson[pid]
@@ -179,6 +196,41 @@ export async function addAssetFile(file: Blob, name: string): Promise<string> {
   await storage.putBlob(`asset:${id}`, file)
   state.imageVersion++
   return id
+}
+
+// ---------- 獎牌圖庫 ----------
+/** 放進一批獎牌圖；同檔名會取代舊的。回傳實際放入的張數 */
+export async function addMedalFiles(files: File[]): Promise<number> {
+  const imgs = files.filter((f) => /^image\/(png|webp|jpeg)$/.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
+  return withBusy('正在放入獎牌圖…', async () => {
+    let n = 0
+    for (const f of imgs) {
+      try {
+        const old = state.template.medals.find((m) => m.file === f.name)
+        if (old) await removeMedal(f.name)
+        const id = await addAssetFile(f, f.name)
+        state.template.medals.push({ id, file: f.name })
+        n++
+      } catch (e) { console.warn('獎牌圖讀不進來', f.name, e) }
+    }
+    return n
+  })
+}
+
+export function removeMedal(file: string): Promise<void> {
+  const i = state.template.medals.findIndex((m) => m.file === file)
+  if (i < 0) return Promise.resolve()
+  const { id } = state.template.medals[i]
+  state.template.medals.splice(i, 1)
+  const j = state.template.assets.findIndex((a) => a.id === id)
+  if (j >= 0) state.template.assets.splice(j, 1)
+  runtime.assetBlobs.delete(id); runtime.assetImages.delete(id)
+  state.imageVersion++
+  return storage.delBlob(`asset:${id}`) // 畫面上的狀態先同步清掉，儲存空間稍後跟上
+}
+
+export async function removeAllMedals() {
+  await Promise.all([...state.template.medals].map((m) => removeMedal(m.file)))
 }
 
 /** 把圖片放進選中的圖片圖層（或獎牌底圖），回傳 asset id */
@@ -337,7 +389,7 @@ export async function templateFromFile(text: string) {
   if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
   const t = obj.template
   // 先把新檔的圖片與字型全部解開、確認沒問題，才去動舊模板；中途壞掉就原樣保留舊的
-  const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [] }
+  const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [], medals: Array.isArray(t.medals) ? t.medals : [] }
   const newAssets: { id: string; blob: Blob; info: ImageInfo }[] = []
   const newFonts: { meta: FontMeta; blob: Blob; face: FontFace }[] = []
   try {
@@ -407,6 +459,7 @@ export async function restore(): Promise<boolean> {
   try {
     const meta = await storage.getMeta<Meta>()
     if (!meta || meta.v !== 1) return false
+    meta.template.medals ??= []
     state.template = meta.template
     for (const a of meta.template.assets) {
       const b = await storage.getBlob(`asset:${a.id}`)
@@ -474,6 +527,7 @@ export async function loadProject(p: {
   roster: ParsedRoster
   rosterName: string
   photos: File[]
+  medals?: File[]
 }) {
   await clearEverything()
   for (const a of p.template.assets) {
@@ -483,6 +537,11 @@ export async function loadProject(p: {
     await storage.putBlob(`asset:${a.id}`, b)
   }
   await addPhotoFiles(p.photos)
+  if (p.medals?.length) await addMedalFiles(p.medals)
+  // 獎牌圖先放在暫時的空模板裡，換上正式模板時一起帶過去
+  const lib = state.template.medals.slice()
+  p.template.medals = [...(p.template.medals ?? []), ...lib]
+  p.template.assets.push(...state.template.assets.filter((a) => lib.some((m) => m.id === a.id)))
   applyRoster(p.roster, p.rosterName)
   state.selectedLayerId = ''
   state.template = p.template // 最後才放模板：畫面這時才離開首頁，使用者看到的一定是完整的

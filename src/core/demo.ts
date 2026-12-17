@@ -3,6 +3,7 @@
  * 不含任何真人照片或真實品牌。
  */
 import { defaultSlots, defaultTextStyle } from './defaults'
+import { makeDemoMedalFiles } from './demo-medals'
 import { demoSheets } from './demo-roster'
 import { parseSheets } from './roster'
 import type { Layer, Paint, Template, TextLayer } from './types'
@@ -270,7 +271,7 @@ async function loadDemoInner(opts: DemoOptions) {
   })
   const slots = defaultSlots()
   const template: Template = {
-    width: W, height: H, fonts: [],
+    width: W, height: H, fonts: [], medals: [],
     assets: [
       { id: 'bg', name: '背景', mime: 'image/jpeg' },
       { id: 'fg', name: '前景彩帶', mime: 'image/png' },
@@ -292,11 +293,12 @@ async function loadDemoInner(opts: DemoOptions) {
       },
       {
         id: 'l_medal', type: 'medal', name: '獎牌組', x: 25, y: 1712, width: 1390, height: 430, rotation: 0, visible: true, locked: false,
-        maxPerRow: 5, gap: 22, maxSize: 560, medal: { bgAssetId: null, width: 300, height: 210, ...slots },
+        maxPerRow: 5, gap: 22, maxHeight: 215, medal: { width: 300, height: 210, ...slots },
       },
     ],
   }
   const roster = parseSheets(demoSheets(count))
   const photos = roster.rows.map((r, i) => new File([sil[i % sil.length]], `${r['編號']}-${r['姓名']}.png`, { type: 'image/png' }))
-  await loadProject({ template, assetBlobs, roster, rosterName: '示範名單', photos })
+  const medals = await makeDemoMedalFiles()
+  await loadProject({ template, assetBlobs, roster, rosterName: '示範名單', photos, medals })
 }

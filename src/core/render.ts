@@ -13,6 +13,8 @@ export interface ImageInfo { source: CanvasImageSource; width: number; height: n
 export interface Assets {
   image(assetId: string): ImageInfo | undefined
   photo(personId: string): ImageInfo | undefined
+  /** 獎牌圖庫：依獎項名稱找圖（比對規則見 medalmatch.ts） */
+  medal(awardName: string): ImageInfo | undefined
 }
 
 export interface RenderOptions {
@@ -142,17 +144,13 @@ function drawSlot(slot: SlotSpec, content: string, W: number, H: number, name: s
   return g
 }
 
-function drawMedal(spec: MedalSpec, award: Award, assets: Assets, report: RenderReport, layer: MedalLayer): Konva.Group {
+/** 找不到獎牌圖時的備用獎牌：內建膠囊底＋獎項名稱（單行、自動縮小） */
+function drawMedalFallback(spec: MedalSpec, award: Award, report: RenderReport, layer: MedalLayer): Konva.Group {
   const { width: W, height: H } = spec
   const g = new Konva.Group({ width: W, height: H })
-  const bg = spec.bgAssetId ? assets.image(spec.bgAssetId) : undefined
-  if (bg) g.add(new Konva.Image({ image: bg.source, width: W, height: H, listening: false }))
-  else g.add(drawMedalBuiltin(W, H))
-  const name = `${layer.name}的文字`
-  for (const [slot, text] of [[spec.top, award.top], [spec.bottom, award.bottom], [spec.tag, award.tag]] as const) {
-    const s = drawSlot(slot, text, W, H, name, report, layer.id)
-    if (s) g.add(s)
-  }
+  g.add(drawMedalBuiltin(W, H))
+  const s = drawSlot(spec.name, award.name, W, H, `${layer.name}的文字`, report, layer.id)
+  if (s) g.add(s)
   return g
 }
 
@@ -207,13 +205,24 @@ function renderMedals(layer: MedalLayer, person: Person, assets: Assets, ov: Per
     return g
   }
   const spec = layer.medal
-  const lay = layoutMedals({ count: n, boxW: box.width, boxH: box.height, maxPerRow: layer.maxPerRow, gap: layer.gap, maxSize: layer.maxSize, aspect: spec.height / spec.width })
-  const k = lay.medalW / spec.width
+  const infos = person.awards.map((a) => assets.medal(a.name))
+  const fallbackRatio = spec.width / spec.height
+  const lay = layoutMedals({
+    ratios: infos.map((i) => (i ? i.width / i.height : fallbackRatio)),
+    boxW: box.width, boxH: box.height, maxPerRow: layer.maxPerRow, gap: layer.gap, maxHeight: layer.maxHeight,
+  })
   person.awards.forEach((award, i) => {
-    const m = drawMedal(spec, award, assets, report, layer)
-    m.position(lay.positions[i])
-    m.scale({ x: k, y: k })
-    g.add(m)
+    const it = lay.items[i]
+    const info = infos[i]
+    if (info) {
+      g.add(new Konva.Image({ image: info.source, x: it.x, y: it.y, width: it.w, height: it.h, listening: false }))
+    } else {
+      const m = drawMedalFallback(spec, award, report, layer)
+      const k = it.h / spec.height
+      m.position({ x: it.x, y: it.y })
+      m.scale({ x: k, y: k })
+      g.add(m)
+    }
   })
   return g
 }
@@ -251,9 +260,7 @@ export function collectFontNeeds(template: Template, people: Person[]): Map<stri
       add(l.style, '缺照片：')
     } else if (l.type === 'medal') {
       for (const p of people) for (const a of p.awards) {
-        add(l.medal.top.style, a.top)
-        add(l.medal.bottom.style, a.bottom)
-        add(l.medal.tag.style, a.tag)
+        add(l.medal.name.style, a.name)
       }
     }
   }

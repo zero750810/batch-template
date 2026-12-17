@@ -1,8 +1,9 @@
 import { ensureFonts, PHOTO_UPSCALE_LIMIT, renderPerson, type Assets } from './render'
 import type { Award, Person, PersonOverrides, Template } from './types'
 import type { PhotoMatch } from './photos'
+import { matchMedals } from './medalmatch'
 
-export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId'
+export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId' | 'missingMedal' | 'unusedMedal'
 
 export interface Issue {
   key: string
@@ -24,7 +25,12 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   multiPhoto: '照片對到多人',
   unusedPhoto: '照片對不到人',
   blankId: '編號空白',
+  missingMedal: '找不到獎牌圖',
+  unusedMedal: '獎牌圖沒有人用到',
 }
+
+/** 提醒類不影響成品，畫面上和錯誤分開顯示 */
+export const NOTICE_KINDS: IssueKind[] = ['unusedMedal']
 
 export interface IssueInput {
   template: Template
@@ -33,6 +39,8 @@ export interface IssueInput {
   photoMeta: (personId: string) => { name: string; opaque: boolean; width: number; height: number } | undefined
   orphanAwards: { id: string; award: Award }[]
   assets: Assets
+  /** 獎牌圖庫的檔名 */
+  medalFiles: string[]
   overrides: Record<string, PersonOverrides>
   /** 讓出執行權，避免畫面卡住；回傳 false 表示這次檢查已過期，中止 */
   yieldNow?: () => Promise<boolean>
@@ -57,8 +65,13 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   }
   for (const f of match.unused) out.push({ key: `unused:${f}`, kind: 'unusedPhoto', title: f, detail: '這張照片沒有對到名單上的任何人（檔名要以「編號-」開頭，或等於姓名）' })
   for (const a of inp.orphanAwards) {
-    out.push({ key: `orphan:${a.id}:${a.award.top}${a.award.bottom}`, kind: 'orphanAward', title: `編號 ${a.id || '（空白）'}`, detail: `獎項「${a.award.top} ${a.award.bottom}」在名單裡找不到這個編號` })
+    out.push({ key: `orphan:${a.id}:${a.award.name}`, kind: 'orphanAward', title: `編號 ${a.id || '（空白）'}`, detail: `獎項「${a.award.name}」在名單裡找不到這個編號` })
   }
+  const mm = matchMedals(people, inp.medalFiles)
+  for (const m of mm.missing) {
+    out.push({ key: `missingMedal:${m.name}`, kind: 'missingMedal', personId: m.personId, title: `找不到獎牌圖：${m.name}`, detail: `${m.count} 個人用到這個獎項，獎牌圖庫裡沒有檔名是「${m.name}」的圖，目前畫的是備用的文字獎牌` })
+  }
+  for (const f of mm.unused) out.push({ key: `unusedMedal:${f}`, kind: 'unusedMedal', title: `圖庫裡有圖但沒有人用到：${f}`, detail: '名單的「獎項」表裡沒有人拿這個獎（檔名要和獎項名稱一樣）' })
   const seenOpaque = new Set<string>()
   await ensureFonts(inp.template, people)
   let n = 0

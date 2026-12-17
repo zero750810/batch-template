@@ -12,7 +12,7 @@ test('主流程：載入示範 → 換人 → 單人微調 → 匯出 zip；全�
   // 首頁：三步驟說明
   await page.goto('/')
   await expect(page.getByTestId('welcome')).toContainText('放模板')
-  await expect(page.getByTestId('welcome')).toContainText('放名單與照片')
+  await expect(page.getByTestId('welcome')).toContainText('放名單、照片與獎牌圖')
   await expect(page.getByTestId('welcome')).toContainText('檢查並下載')
   await page.getByTestId('load-demo').click()
   await expect(page.getByTestId('welcome')).toHaveCount(0, { timeout: 60_000 })
@@ -129,7 +129,7 @@ test('異常清單：缺照片、沒去背、解析度不足、文字太長、�
   await loadDemoViaUi(page)
   await page.getByTestId('tab-data').click()
   // 移除示範照片，改放自己造的
-  await page.getByRole('button', { name: '全部移除' }).click()
+  await page.getByTestId('photos-remove-all').click()
   const opaque = makePng(64, 64, () => [200, 100, 50, 255])
   const small = makePng(64, 64, (x, y) => (x > 8 && x < 56 && y > 8 ? [50, 90, 200, 255] : [0, 0, 0, 0]))
   const good = makePng(900, 1100, (x, y) => (x > 100 && x < 800 && y > 100 ? [50, 90, 200, 255] : [0, 0, 0, 0]))
@@ -142,7 +142,7 @@ test('異常清單：缺照片、沒去背、解析度不足、文字太長、�
     ['A5', '一二三四五六七八九十一二三四五六七八九十一二三四', '北', '一部', '經理', 'good.png'],
     ['A6', '共用', '北', '一部', '經理', 'good.png'],
   ]
-  await page.getByTestId('roster-input').setInputFiles({ name: '名單.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsxBuffer(people, [['編號', '上行', '下行', '小標籤'], ['A1', '榮', '譽', ''], ['ZZ', '無', '主', '']]) })
+  await page.getByTestId('roster-input').setInputFiles({ name: '名單.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsxBuffer(people, [['編號', '獎項'], ['A1', '榮譽'], ['ZZ', '無主']]) })
   await page.getByTestId('photo-input').setInputFiles([
     { name: 'A1-甲.png', mimeType: 'image/png', buffer: opaque },
     { name: 'A2_乙.png', mimeType: 'image/png', buffer: small },
@@ -152,7 +152,7 @@ test('異常清單：缺照片、沒去背、解析度不足、文字太長、�
   await page.getByTestId('tab-issues').click()
   const panel = page.getByTestId('issues-panel')
   await expect(panel).toContainText('缺照片', { timeout: 30_000 })
-  for (const t of ['缺照片', '沒去背', '照片太小', '文字太長', '獎項對不到人', '照片對到多人', '照片對不到人']) await expect(panel).toContainText(t)
+  for (const t of ['缺照片', '沒去背', '照片太小', '文字太長', '獎項對不到人', '照片對到多人', '照片對不到人', '找不到獎牌圖：榮譽', '獎牌圖沒有人用到']) await expect(panel).toContainText(t)
   // 點一項跳到那個人
   await page.getByTestId('issue-missingPhoto').first().click()
   expect(['A3', 'A4']).toContain(await bt(page, 's.currentPersonId'))
@@ -181,7 +181,8 @@ test('自動存檔：重新整理不遺失；模板檔下載與載入；清除�
   const text = fs.readFileSync((await dl.path())!, 'utf8')
   const json = JSON.parse(text)
   expect(json.template.layers).toHaveLength(10)
-  expect(json.template.assets).toHaveLength(4)
+  expect(json.template.assets).toHaveLength(14) // 4 張素材＋10 張獎牌圖
+  expect(json.template.medals).toHaveLength(10) // 獎牌圖庫跟著模板檔走
   expect(json.template.assets[0].data.startsWith('data:image/')).toBe(true)
 
   // 清除（要確認）
@@ -199,7 +200,9 @@ test('自動存檔：重新整理不遺失；模板檔下載與載入；清除�
   await page.getByTestId('template-input').setInputFiles({ name: 't.json', mimeType: 'application/json', buffer: Buffer.from(text) })
   await expect(page.getByTestId('welcome')).toHaveCount(0)
   expect(await bt(page, 's.template.layers.length')).toBe(10)
-  expect(await bt(page, 's.template.assets.length')).toBe(4)
+  expect(await bt(page, 's.template.assets.length')).toBe(14)
+  expect(await bt(page, 's.template.medals.length')).toBe(10)
+  expect(await bt(page, 'window.__bt.assets.medal("菁英金獎") != null')).toBe(true)
 })
 
 test('瀏覽器不支援 WebP 時提示並改用 JPG，匯出的檔案是 JPG', async ({ page }) => {

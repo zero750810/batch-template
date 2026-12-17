@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
-import type { MedalLayer, SlotSpec } from '../core/types'
-import { alignLayer, type AlignHow, addAssetFile, assetInfo, assetUrl, selectedLayer, setLayerImage, state } from '../store'
+import { alignLayer, type AlignHow, assetUrl, selectedLayer, setLayerImage, state } from '../store'
 import Icon from './Icon.vue'
 import Num from './Num.vue'
 import TextStyleEditor from './TextStyleEditor.vue'
 
 const message = useMessage()
 const imgInput = ref<HTMLInputElement>()
-const bgInput = ref<HTMLInputElement>()
 const l = selectedLayer
 const tl = computed(() => (l.value?.type === 'text' ? l.value : null))
 const ml = computed(() => (l.value?.type === 'medal' ? l.value : null))
@@ -35,22 +33,6 @@ async function onImage(e: Event) {
   if (!f || !l.value) return
   try { await setLayerImage(l.value.id, f) } catch { message.error('這張圖片讀不進來，請用 PNG、WebP 或 JPG') }
 }
-async function onMedalBg(e: Event) {
-  const f = (e.target as HTMLInputElement).files?.[0]
-  ;(e.target as HTMLInputElement).value = ''
-  if (!f || !ml.value) return
-  try {
-    const id = await addAssetFile(f, f.name)
-    const info = assetInfo(id)!
-    ml.value.medal.bgAssetId = id
-    ml.value.medal.height = Math.round((ml.value.medal.width * info.height) / info.width)
-  } catch { message.error('這張圖片讀不進來') }
-}
-const slots = (m: MedalLayer): { key: 'top' | 'bottom' | 'tag'; label: string; slot: SlotSpec }[] => [
-  { key: 'top', label: '上行文字（編號對應「上行」欄）', slot: m.medal.top },
-  { key: 'bottom', label: '下行文字（「下行」欄）', slot: m.medal.bottom },
-  { key: 'tag', label: '小標籤（「小標籤」欄，空白就不畫）', slot: m.medal.tag },
-]
 const aligns: { how: AlignHow; tip: string; line: string; box: Record<string, number> }[] = [
   { how: 'left', tip: '靠左（貼齊畫面左邊）', line: 'M2 2v12', box: { x: 4, y: 4, width: 8, height: 3.5 } },
   { how: 'hcenter', tip: '水平置中', line: 'M8 2v12', box: { x: 3.5, y: 4.5, width: 9, height: 3 } },
@@ -135,39 +117,23 @@ const pct = (v: number) => Math.round(v * 1000) / 10
         <div class="grid grid-cols-2 gap-2">
           <Num label="每列最多幾顆" :value="ml.maxPerRow" :min="1" :precision="0" testid="medal-per-row" @update:value="(v) => (ml!.maxPerRow = Math.round(v))" />
           <Num label="獎牌間距" :value="ml.gap" :min="0" @update:value="(v) => (ml!.gap = v)" />
-          <Num label="單顆最大寬度" :value="ml.maxSize" :min="10" class="col-span-2" @update:value="(v) => (ml!.maxSize = v)" />
+          <Num label="單顆最大高度" :value="ml.maxHeight" :min="10" class="col-span-2" testid="medal-max-h" @update:value="(v) => (ml!.maxHeight = v)" />
         </div>
-        <p class="mt-2 text-[12px] leading-relaxed text-muted">獎牌依數量自動分列、每列置中、整組在框內上下置中，縮放到放得下為止（不會超過最大寬度）。例如 9 顆、每列最多 5 顆會排成 5＋4；只有 1 顆時會放大置中。</p>
+        <p class="mt-2 text-[12px] leading-relaxed text-muted">獎牌圖照原本的長寬比、整組用同樣的高度，依數量自動分列、每列置中、整組在框內上下置中，縮放到放得下為止（高度不會超過最大高度）。例如 9 顆、每列最多 5 顆會排成 5＋4。獎牌圖請到「名單與照片」分頁上傳。</p>
 
         <details class="mt-4 rounded-lg border border-line bg-white" data-testid="medal-advanced">
-        <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">進階設定：獎牌樣式（底圖、文字位置與字型）</summary>
-        <div class="p-3">
-        <div class="mb-2 flex items-center gap-2">
-          <button class="btn btn-sm" @click="bgInput?.click()"><Icon name="upload" :size="14" />{{ ml.medal.bgAssetId ? '換底圖' : '上傳獎牌底圖' }}</button>
-          <button v-if="ml.medal.bgAssetId" class="btn btn-sm" @click="ml!.medal.bgAssetId = null">改用內建樣式</button>
-          <input ref="bgInput" type="file" accept="image/png,image/webp,image/jpeg" class="hidden" @change="onMedalBg" />
-        </div>
-        <p class="mb-2 text-[12px] text-muted">{{ ml.medal.bgAssetId ? '目前使用你上傳的底圖。' : '目前使用內建的圓角膠囊金框深底。' }}</p>
-        <div class="grid grid-cols-2 gap-2">
-          <Num label="獎牌設計寬" :value="ml.medal.width" :min="20" :precision="0" @update:value="(v) => (ml!.medal.width = v)" />
-          <Num label="獎牌設計高" :value="ml.medal.height" :min="20" :precision="0" @update:value="(v) => (ml!.medal.height = v)" />
-        </div>
-        <details v-for="s in slots(ml)" :key="s.key" class="mt-3 rounded-lg border border-line bg-white" :open="s.key === 'top'">
-          <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">{{ s.label }}</summary>
-          <div class="space-y-3 border-t border-line p-3">
-            <div class="grid grid-cols-2 gap-2">
-              <Num label="水平位置（中心，%）" :value="pct(s.slot.cx)" :precision="1" :step="1" @update:value="(v) => (s.slot.cx = v / 100)" />
-              <Num label="垂直位置（中心，%）" :value="pct(s.slot.cy)" :precision="1" :step="1" @update:value="(v) => (s.slot.cy = v / 100)" />
-              <Num label="文字框寬（%）" :value="pct(s.slot.w)" :precision="1" :step="1" @update:value="(v) => (s.slot.w = v / 100)" />
-              <Num label="文字框高（%）" :value="pct(s.slot.h)" :precision="1" :step="1" @update:value="(v) => (s.slot.h = v / 100)" />
-            </div>
-            <div v-if="s.key === 'tag'">
-              <span class="field-label">文字底板顏色（留空就不畫底板）</span>
-              <n-input size="small" :value="s.slot.plate ?? ''" placeholder="例如 #6b5426" @update:value="(v: string) => (s.slot.plate = v.trim() || null)" />
-            </div>
-            <TextStyleEditor :st="s.slot.style" hide-vertical />
+        <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">進階設定：找不到獎牌圖時用</summary>
+        <div class="space-y-3 p-3">
+          <p class="text-[12px] text-muted">名單上的獎項在圖庫裡找不到圖時，會用內建的金框深底，把獎項名稱畫在上面（單行，放不下會自動縮小）。</p>
+          <div class="grid grid-cols-2 gap-2">
+            <Num label="備用獎牌寬" :value="ml.medal.width" :min="20" :precision="0" @update:value="(v) => (ml!.medal.width = v)" />
+            <Num label="備用獎牌高" :value="ml.medal.height" :min="20" :precision="0" @update:value="(v) => (ml!.medal.height = v)" />
+            <Num label="水平位置（中心，%）" :value="pct(ml.medal.name.cx)" :precision="1" :step="1" @update:value="(v) => (ml!.medal.name.cx = v / 100)" />
+            <Num label="垂直位置（中心，%）" :value="pct(ml.medal.name.cy)" :precision="1" :step="1" @update:value="(v) => (ml!.medal.name.cy = v / 100)" />
+            <Num label="文字框寬（%）" :value="pct(ml.medal.name.w)" :precision="1" :step="1" @update:value="(v) => (ml!.medal.name.w = v / 100)" />
+            <Num label="文字框高（%）" :value="pct(ml.medal.name.h)" :precision="1" :step="1" @update:value="(v) => (ml!.medal.name.h = v / 100)" />
           </div>
-        </details>
+          <TextStyleEditor :st="ml.medal.name.style" hide-vertical />
         </div>
         </details>
       </template>

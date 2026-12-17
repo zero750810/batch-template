@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { loadDemo } from '../core/demo'
 import { startIssueWatcher } from '../issuesStore'
-import { assetInfo, people, restore, startAutosave, state } from '../store'
+import { assetInfo, assets, people, restore, startAutosave, state } from '../store'
 import EditorCanvas from './EditorCanvas.vue'
 import ExportDialog from './ExportDialog.vue'
 import DataPanel from './DataPanel.vue'
@@ -12,7 +12,7 @@ import LayersPanel from './LayersPanel.vue'
 import PropsPanel from './PropsPanel.vue'
 import TopBar from './TopBar.vue'
 import Welcome from './Welcome.vue'
-import { issuesState } from '../issuesStore'
+import { issueCount } from '../issuesStore'
 
 const showExport = ref(false)
 const blank = ref(false)
@@ -23,7 +23,7 @@ onMounted(async () => {
   startIssueWatcher()
   state.ready = true
   // 給自動化測試用的入口（只讀狀態與載入示範），一般使用不會碰到
-  ;(window as unknown as Record<string, unknown>).__bt = { state, loadDemo, people, assetInfo }
+  ;(window as unknown as Record<string, unknown>).__bt = { state, loadDemo, people, assetInfo, assets }
 })
 
 const tabs = [
@@ -41,7 +41,7 @@ const tabs = [
         <div class="flex border-b border-line">
           <button v-for="t in tabs" :key="t.key" class="relative flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[13px] transition" :class="state.tab === t.key ? 'font-bold text-ink' : 'text-muted hover:text-ink'" :data-testid="`tab-${t.key}`" @click="state.tab = t.key">
             <Icon :name="t.icon" :size="15" />{{ t.label }}
-            <span v-if="t.key === 'issues' && issuesState.list.length" class="chip chip-warn !h-4 !px-1.5">{{ issuesState.list.length }}</span>
+            <span v-if="t.key === 'issues' && issueCount" class="chip chip-warn !h-4 !px-1.5">{{ issueCount }}</span>
             <span v-if="state.tab === t.key" class="absolute inset-x-3 bottom-0 h-0.5 rounded bg-accent" />
           </button>
         </div>

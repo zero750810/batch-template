@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { NModal, NProgress, NSlider } from 'naive-ui'
 import { exportZip, supportsWebp, type ExportFormat } from '../core/export'
-import { issuesState } from '../issuesStore'
+import { issueCount } from '../issuesStore'
 import { assets, people, state } from '../store'
 import Icon from './Icon.vue'
 
@@ -95,7 +95,7 @@ function close() { if (phase.value !== 'running') show.value = false }
           <n-slider v-model:value="quality" :min="0.5" :max="1" :step="0.01" :tooltip="false" data-testid="quality" />
           <p class="mt-1 text-[12px] text-muted">預設 90%，肉眼幾乎看不出差別。數字越高檔案越大、越慢。</p>
         </template>
-        <p v-if="issuesState.list.length" class="mt-4 rounded-md bg-accent-soft px-3 py-2 text-[12px]">目前還有 {{ issuesState.list.length }} 個問題（缺照片、文字太長等），仍然可以匯出，但那幾張可能不好看。</p>
+        <p v-if="issueCount" class="mt-4 rounded-md bg-accent-soft px-3 py-2 text-[12px]">目前還有 {{ issueCount }} 個問題（缺照片、文字太長等），仍然可以匯出，但那幾張可能不好看。</p>
         <p v-if="phase === 'cancelled'" class="mt-3 text-[13px] text-muted">已取消。</p>
         <p v-if="phase === 'error'" class="mt-3 text-[13px] text-danger">匯出失敗：{{ errorText }}</p>
         <div class="mt-5 flex justify-end gap-2">

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
-import { addBoundText, addPhotoFiles, gotoPerson, importRosterFile, orphanAwards, people, photoMatch, removeAllPhotos, removePhoto, state } from '../store'
+import { demoMedalZip } from '../core/demo-medals'
+import { normalizeMedalName, stemOf } from '../core/medalmatch'
+import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, state } from '../store'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
 
@@ -35,6 +37,28 @@ async function onPhotos(files: File[]) {
     console.error(e)
   }
 }
+const medalUsers = (file: string) => {
+  const key = normalizeMedalName(stemOf(file))
+  return people.value.filter((p) => p.awards.some((x) => normalizeMedalName(x.name) === key)).length
+}
+const unusedSet = computed(() => new Set(medalMatch.value.unused))
+async function onMedals(files: File[]) {
+  try {
+    const n = await addMedalFiles(files)
+    if (!n) message.warning('沒有找到圖片檔，獎牌圖請用 PNG、WebP 或 JPG')
+    else message.success(`已放入 ${n} 張獎牌圖`)
+  } catch (e) {
+    message.error('有獎牌圖讀不進來')
+    console.error(e)
+  }
+}
+async function downloadDemoMedals() {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await demoMedalZip())
+  a.download = '示範獎牌圖.zip'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
 </script>
 
 <template>
@@ -44,7 +68,7 @@ async function onPhotos(files: File[]) {
       <div class="flex flex-col items-center gap-1 py-1">
         <Icon name="table" :size="22" />
         <div class="text-[13px] font-bold text-ink">{{ state.rosterName ? '換一份名單' : '把名單拖到這裡，或點一下選檔' }}</div>
-        <div class="text-[12px]">第一張表一人一列；另一張叫「獎項」的表一獎一列</div>
+        <div class="text-[12px]">第一張表一人一列；另一張叫「獎項」的表，兩欄：編號、獎項，一個獎一列</div>
       </div>
     </DropZone>
     <a class="mt-1.5 inline-block text-[12px] text-accent underline" href="./示範名單.xlsx" download>下載範例 Excel 看格式</a>
@@ -88,7 +112,7 @@ async function onPhotos(files: File[]) {
         <span class="font-bold">已放入 {{ state.photoFiles.length }} 張</span>
         <span class="text-muted">對到 {{ matchedCount }} 人</span>
         <span v-if="photoMatch.missing.length" class="chip chip-warn">缺 {{ photoMatch.missing.length }} 人</span>
-        <button class="btn btn-sm btn-danger ml-auto" @click="removeAllPhotos">全部移除</button>
+        <button class="btn btn-sm btn-danger ml-auto" data-testid="photos-remove-all" @click="removeAllPhotos">全部移除</button>
       </div>
       <ul class="mt-2 space-y-1">
         <li v-for="f in state.photoFiles" :key="f.name" class="flex items-center gap-2 rounded-md bg-white px-2 py-1.5 text-[12px]">
@@ -97,6 +121,37 @@ async function onPhotos(files: File[]) {
           <span v-else class="chip chip-warn">對不到人</span>
           <span v-if="photoMetaOf(f.name)?.opaque" class="chip chip-warn">沒去背</span>
           <button class="btn btn-sm btn-icon border-transparent bg-transparent" title="移除這張" @click="removePhoto(f.name)"><Icon name="close" :size="13" /></button>
+        </li>
+      </ul>
+    </div>
+
+    <div class="section-title">獎牌圖庫（設計師做好的獎牌圖）</div>
+    <DropZone accept="image/png,image/webp,image/jpeg" multiple testid="medal-input" @files="onMedals">
+      <div class="flex flex-col items-center gap-1 py-1">
+        <Icon name="image" :size="22" />
+        <div class="text-[13px] font-bold text-ink">把獎牌圖一次全部拖進來</div>
+        <div class="text-[12px]">PNG、WebP 或 JPG，可多張</div>
+      </div>
+    </DropZone>
+    <details class="mt-2 rounded-lg border border-line bg-white px-3 py-2 text-[12px] leading-relaxed text-muted">
+      <summary class="cursor-pointer font-bold text-ink">獎牌圖檔名怎麼取才對得上？</summary>
+      <p class="mt-1">檔名（不含副檔名）要和 Excel「獎項」表裡的獎項名稱<b>一模一樣</b>。例如獎項寫 <b>COT百萬圓桌達成8次</b>，圖就取名 <b>COT百萬圓桌達成8次.png</b>。前後的空白、全形或半形空白不影響，其他字（包含大小寫）都要相同。獎項名稱和「達成幾次」都要印在圖上，這裡只負責對應和排版。</p>
+      <button class="btn btn-sm mt-2" data-testid="demo-medals" @click="downloadDemoMedals"><Icon name="download" :size="13" />下載示範獎牌圖看檔名格式</button>
+    </details>
+
+    <div v-if="state.template.medals.length" class="mt-3" data-testid="medal-summary">
+      <div class="flex items-center gap-2 text-[13px]">
+        <span class="font-bold">已放入 {{ state.template.medals.length }} 張</span>
+        <span v-if="medalMatch.missing.length" class="chip chip-warn">缺 {{ medalMatch.missing.length }} 種</span>
+        <button class="btn btn-sm btn-danger ml-auto" data-testid="medals-remove-all" @click="removeAllMedals">全部移除</button>
+      </div>
+      <ul class="mt-2 space-y-1">
+        <li v-for="m in state.template.medals" :key="m.file" class="flex items-center gap-2 rounded-md bg-white px-2 py-1.5 text-[12px]">
+          <img :src="assetUrl(m.id)" alt="" class="h-6 w-8 shrink-0 object-contain" />
+          <span class="min-w-0 flex-1 truncate" :title="m.file">{{ m.file }}</span>
+          <span v-if="unusedSet.has(m.file)" class="chip chip-warn">沒有人用到</span>
+          <span v-else class="chip chip-ok">{{ medalUsers(m.file) }} 人</span>
+          <button class="btn btn-sm btn-icon border-transparent bg-transparent" title="移除這張" @click="removeMedal(m.file)"><Icon name="close" :size="13" /></button>
         </li>
       </ul>
     </div>

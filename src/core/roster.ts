@@ -54,13 +54,11 @@ export function parseSheets(sheets: Sheet[]): ParsedRoster {
     const idC = detectColumn(ah, ID_NAMES) ?? '編號'
     const col = (n: string) => ah.indexOf(n)
     const iId = ah.indexOf(idC)
-    const iTop = col('上行'), iBottom = col('下行'), iTag = col('小標籤')
+    const iName = col('獎項')
     for (const r of awardSheet.rows.slice(1)) {
       if (r.every((c) => cell(c) === '')) continue
-      awardRows.push({
-        id: iId >= 0 ? cell(r[iId]) : '',
-        award: { top: iTop >= 0 ? cell(r[iTop]) : '', bottom: iBottom >= 0 ? cell(r[iBottom]) : '', tag: iTag >= 0 ? cell(r[iTag]) : '' },
-      })
+      const name = iName >= 0 ? cell(r[iName]) : ''
+      if (name) awardRows.push({ id: iId >= 0 ? cell(r[iId]) : '', award: { name } })
     }
   }
   return { headers, rows, awardRows, idColumn, nameColumn }

@@ -56,22 +56,20 @@ export interface SlotSpec {
   plate: string | null
 }
 
+/** 備用獎牌：找不到獎牌圖時，用內建的圓角膠囊底畫出獎項名稱（單行） */
 export interface MedalSpec {
-  /** 沒上傳底圖就用內建的圓角膠囊金框深底樣式 */
-  bgAssetId: string | null
+  /** 備用獎牌的設計尺寸（決定長寬比） */
   width: number
   height: number
-  top: SlotSpec
-  bottom: SlotSpec
-  tag: SlotSpec
+  name: SlotSpec
 }
 
 export interface MedalLayer extends LayerBase {
   type: 'medal'
   maxPerRow: number
   gap: number
-  /** 單顆獎牌最大寬度（模板像素） */
-  maxSize: number
+  /** 單顆獎牌最大高度（模板像素）；同一組獎牌統一高度 */
+  maxHeight: number
   medal: MedalSpec
 }
 
@@ -79,6 +77,7 @@ export type Layer = ImageLayer | PhotoLayer | TextLayer | MedalLayer
 export type LayerType = Layer['type']
 
 export interface AssetMeta { id: string; name: string; mime: string }
+export interface MedalMeta { id: string; file: string }
 export interface FontMeta { family: string; name: string; mime: string }
 
 export interface Template {
@@ -88,9 +87,11 @@ export interface Template {
   layers: Layer[]
   assets: AssetMeta[]
   fonts: FontMeta[]
+  /** 獎牌圖庫：檔名（去副檔名）＝獎項名稱；圖片本體存在 assets（以 id 對應） */
+  medals: MedalMeta[]
 }
 
-export interface Award { top: string; bottom: string; tag: string }
+export interface Award { name: string }
 
 export interface Person {
   id: string
