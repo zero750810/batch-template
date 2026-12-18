@@ -6,15 +6,15 @@ const person = (id: string, ...names: string[]): Person => ({ id, name: id, fiel
 
 describe('獎牌圖對應（檔名去副檔名＝獎項名稱）', () => {
   it('前後空白、全形空白與半形空白視為相同', () => {
-    expect(normalizeMedalName('  COT 百萬　')).toBe('COT 百萬')
-    const m = matchMedals([person('1', 'COT 百萬', ' 圓桌')], ['COT　百萬.png', '圓桌 .webp'])
+    expect(normalizeMedalName('  ABC 年度　')).toBe('ABC 年度')
+    const m = matchMedals([person('1', 'ABC 年度', ' 之星')], ['ABC　年度.png', '之星 .webp'])
     expect(m.missing).toEqual([])
     expect(m.unused).toEqual([])
   })
   it('其他字元必須完全相同（大小寫、標點不同就是找不到）', () => {
-    const m = matchMedals([person('1', 'cot百萬')], ['COT百萬.png'])
-    expect(m.missing.map((x) => x.name)).toEqual(['cot百萬'])
-    expect(m.unused).toEqual(['COT百萬.png'])
+    const m = matchMedals([person('1', 'abc年度')], ['ABC年度.png'])
+    expect(m.missing.map((x) => x.name)).toEqual(['abc年度'])
+    expect(m.unused).toEqual(['ABC年度.png'])
   })
   it('找不到的獎項每種只報一次，附第一個人與人數', () => {
     const m = matchMedals([person('1', '甲'), person('2', '甲', '乙'), person('3', '乙', '乙')], [])

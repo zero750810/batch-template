@@ -202,7 +202,7 @@ test('自動存檔：重新整理不遺失；模板檔下載與載入；清除�
   expect(await bt(page, 's.template.layers.length')).toBe(10)
   expect(await bt(page, 's.template.assets.length')).toBe(14)
   expect(await bt(page, 's.template.medals.length')).toBe(10)
-  expect(await bt(page, 'window.__bt.assets.medal("菁英金獎") != null')).toBe(true)
+  expect(await bt(page, 'window.__bt.assets.medal("卓越金獎") != null')).toBe(true)
 })
 
 test('瀏覽器不支援 WebP 時提示並改用 JPG，匯出的檔案是 JPG', async ({ page }) => {

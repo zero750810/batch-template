@@ -101,7 +101,7 @@ test('獎牌圖庫：放圖 → 依名稱對應 → 缺圖有問題與備用文�
 test('示範資料走獎牌圖庫：每種獎項都有圖、沒有缺圖問題；「達成 8 次」印在圖上', async ({ page }) => {
   await loadDemoViaUi(page)
   expect(await bt(page, 's.template.medals.length')).toBe(10)
-  expect(await bt(page, 's.template.medals.map(m => m.file).includes("COT百萬圓桌達成8次.png")')).toBe(true)
+  expect(await bt(page, 's.template.medals.map(m => m.file).includes("年度之星達成8次.png")')).toBe(true)
   await page.getByTestId('tab-issues').click()
   await expect(page.getByTestId('issues-panel')).toContainText('沒有發現問題')
   await expect(page.getByTestId('issue-missingMedal')).toHaveCount(0)
@@ -116,5 +116,5 @@ test('下載示範獎牌圖：zip 裡的檔名就是獎項名稱', async ({ page
   const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('demo-medals').click()])
   const names = Object.keys(readZip(fs.readFileSync((await dl.path())!)))
   expect(names).toHaveLength(10)
-  expect(names).toContain('COT百萬圓桌達成8次.png')
+  expect(names).toContain('年度之星達成8次.png')
 })

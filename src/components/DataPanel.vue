@@ -135,7 +135,7 @@ async function downloadDemoMedals() {
     </DropZone>
     <details class="mt-2 rounded-lg border border-line bg-white px-3 py-2 text-[12px] leading-relaxed text-muted">
       <summary class="cursor-pointer font-bold text-ink">獎牌圖檔名怎麼取才對得上？</summary>
-      <p class="mt-1">檔名（不含副檔名）要和 Excel「獎項」表裡的獎項名稱<b>一模一樣</b>。例如獎項寫 <b>COT百萬圓桌達成8次</b>，圖就取名 <b>COT百萬圓桌達成8次.png</b>。前後的空白、全形或半形空白不影響，其他字（包含大小寫）都要相同。獎項名稱和「達成幾次」都要印在圖上，這裡只負責對應和排版。</p>
+      <p class="mt-1">檔名（不含副檔名）要和 Excel「獎項」表裡的獎項名稱<b>一模一樣</b>。例如獎項寫 <b>年度之星達成8次</b>，圖就取名 <b>年度之星達成8次.png</b>。前後的空白、全形或半形空白不影響，其他字（包含大小寫）都要相同。獎項名稱和「達成幾次」都要印在圖上，這裡只負責對應和排版。</p>
       <button class="btn btn-sm mt-2" data-testid="demo-medals" @click="downloadDemoMedals"><Icon name="download" :size="13" />下載示範獎牌圖看檔名格式</button>
     </details>
 

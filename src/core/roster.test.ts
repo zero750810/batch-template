@@ -4,7 +4,7 @@ import { buildPeople, detectColumn, parseSheets } from './roster'
 describe('名單解析', () => {
   const sheets = [
     { name: '名單', rows: [['編號', '姓名', '地區', '職稱'], ['001', '王小明', '台北', '經理'], ['', '', '', ''], ['002', '陳美麗', '高雄', '副總']] },
-    { name: '獎項', rows: [['編號', '獎項'], ['001', 'IDA主管金龍'], ['001', 'COT百萬圓桌達成8次'], ['999', 'XY'], ['002', '']] },
+    { name: '獎項', rows: [['編號', '獎項'], ['001', '服務金龍獎'], ['001', '年度之星達成8次'], ['999', 'XY'], ['002', '']] },
   ]
   it('偵測編號欄、姓名欄（大小寫與別名）', () => {
     expect(detectColumn(['No', 'Name'], ['編號', 'id', 'no'])).toBe('No')
@@ -22,7 +22,7 @@ describe('名單解析', () => {
   it('以編號把獎項對到人，對不到的列為孤兒', () => {
     const r = parseSheets(sheets)
     const { people, orphanAwards } = buildPeople(r.rows, r.awardRows, r.idColumn, r.nameColumn)
-    expect(people[0].awards.map((a) => a.name)).toEqual(['IDA主管金龍', 'COT百萬圓桌達成8次'])
+    expect(people[0].awards.map((a) => a.name)).toEqual(['服務金龍獎', '年度之星達成8次'])
     expect(people[1].awards).toEqual([])
     expect(orphanAwards.map((o) => o.id)).toEqual(['999'])
   })
