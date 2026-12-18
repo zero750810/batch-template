@@ -125,7 +125,7 @@ async function downloadDemoMedals() {
       </ul>
     </div>
 
-    <div class="section-title">獎牌圖庫（設計師做好的獎牌圖）</div>
+    <div id="medal-library" class="section-title scroll-mt-3">獎牌圖庫（設計師做好的獎牌圖）</div>
     <DropZone accept="image/png,image/webp,image/jpeg" multiple testid="medal-input" @files="onMedals">
       <div class="flex flex-col items-center gap-1 py-1">
         <Icon name="image" :size="22" />

@@ -118,3 +118,19 @@ test('下載示範獎牌圖：zip 裡的檔名就是獎項名稱', async ({ page
   expect(names).toHaveLength(10)
   expect(names).toContain('年度之星達成8次.png')
 })
+
+test('獎牌組面板：顯示圖庫狀態，按「管理獎牌圖」跳到圖庫', async ({ page }) => {
+  await loadDemoViaUi(page)
+  await page.evaluate(() => { (window as any).__bt.state.selectedLayerId = 'l_medal' })
+  const box = page.getByTestId('medal-library-status')
+  await expect(box).toContainText('已放入 10 張')
+  await expect(box).toContainText('全部對得上')
+  await page.screenshot({ path: `${OUT}/G7-獎牌組面板捷徑.png` })
+  await page.getByTestId('goto-medal-library').click()
+  expect(await bt(page, 's.tab')).toBe('data')
+  await expect(page.locator('#medal-library')).toBeInViewport()
+
+  await page.getByTestId('medals-remove-all').click()
+  await expect(box).toContainText('還沒放獎牌圖')
+  await expect(page.getByTestId('goto-medal-library')).toHaveText(/放獎牌圖/)
+})

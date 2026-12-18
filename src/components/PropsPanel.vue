@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
-import { alignLayer, type AlignHow, assetUrl, selectedLayer, setLayerImage, state } from '../store'
+import { alignLayer, type AlignHow, assetUrl, medalMatch, selectedLayer, setLayerImage, state } from '../store'
 import Icon from './Icon.vue'
 import Num from './Num.vue'
 import TextStyleEditor from './TextStyleEditor.vue'
@@ -11,6 +11,13 @@ const imgInput = ref<HTMLInputElement>()
 const l = selectedLayer
 const tl = computed(() => (l.value?.type === 'text' ? l.value : null))
 const ml = computed(() => (l.value?.type === 'medal' ? l.value : null))
+
+/** 跳到左邊「名單與照片」分頁的獎牌圖庫 */
+async function gotoMedalLibrary() {
+  state.tab = 'data'
+  await nextTick()
+  document.getElementById('medal-library')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 const typeLabel = computed(() => (l.value ? ({ image: '圖片', photo: '照片框', text: '文字', medal: '獎牌組' })[l.value.type] : ''))
 const bindOptions = computed(() => [
@@ -113,13 +120,28 @@ const pct = (v: number) => Math.round(v * 1000) / 10
       </template>
 
       <template v-else-if="ml">
+        <div class="section-title">獎牌圖</div>
+        <div class="rounded-lg border border-line bg-white p-3 text-[13px]" data-testid="medal-library-status">
+          <template v-if="state.template.medals.length">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold">已放入 {{ state.template.medals.length }} 張</span>
+              <span v-if="medalMatch.missing.length" class="chip chip-warn">{{ medalMatch.missing.length }} 種獎找不到圖</span>
+              <span v-else-if="state.headers.length" class="chip chip-ok">全部對得上</span>
+            </div>
+          </template>
+          <p v-else class="text-[12px] leading-relaxed text-muted">還沒放獎牌圖。一個獎一張圖，檔名就是獎項名稱（例如「卓越金獎.png」）。</p>
+          <button class="btn btn-sm mt-2" data-testid="goto-medal-library" @click="gotoMedalLibrary">
+            <Icon name="image" :size="13" />{{ state.template.medals.length ? '管理獎牌圖' : '放獎牌圖' }}
+          </button>
+        </div>
+
         <div class="section-title">排列</div>
         <div class="grid grid-cols-2 gap-2">
           <Num label="每列最多幾顆" :value="ml.maxPerRow" :min="1" :precision="0" testid="medal-per-row" @update:value="(v) => (ml!.maxPerRow = Math.round(v))" />
           <Num label="獎牌間距" :value="ml.gap" :min="0" @update:value="(v) => (ml!.gap = v)" />
           <Num label="單顆最大高度" :value="ml.maxHeight" :min="10" class="col-span-2" testid="medal-max-h" @update:value="(v) => (ml!.maxHeight = v)" />
         </div>
-        <p class="mt-2 text-[12px] leading-relaxed text-muted">獎牌圖照原本的長寬比、整組用同樣的高度，依數量自動分列、每列置中、整組在框內上下置中，縮放到放得下為止（高度不會超過最大高度）。例如 9 顆、每列最多 5 顆會排成 5＋4。獎牌圖請到「名單與照片」分頁上傳。</p>
+        <p class="mt-2 text-[12px] leading-relaxed text-muted">獎牌圖照原本的長寬比、整組用同樣的高度，依數量自動分列、每列置中、整組在框內上下置中，縮放到放得下為止（高度不會超過最大高度）。例如 9 顆、每列最多 5 顆會排成 5＋4。</p>
 
         <details class="mt-4 rounded-lg border border-line bg-white" data-testid="medal-advanced">
         <summary class="cursor-pointer px-3 py-2 text-[13px] font-bold">進階設定：找不到獎牌圖時用</summary>
