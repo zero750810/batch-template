@@ -1,0 +1,6 @@
+{
+  // 純靜態網站：Cloudflare Workers 靜態檔案（無伺服器程式）
+  "name": "batch-template",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" }
+}

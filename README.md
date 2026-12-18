@@ -5,6 +5,10 @@
 
 ![編輯器](docs/screenshots/02-編輯器-9顆獎牌.png)
 
+| 9 顆獎牌自動排成兩列 | 1 顆獎牌放大置中 |
+|---|---|
+| ![](docs/screenshots/成品-9顆獎牌-002-陳美麗.webp) | ![](docs/screenshots/成品-1顆獎牌-001-王小明.webp) |
+
 ## 它能做什麼
 
 活動行政拿到設計師給的分層圖（背景、前景彩帶、活動名、Logo）、一份 Excel 名單、一批已經去背的人像照片，
@@ -102,6 +106,14 @@ pnpm demo:xlsx      # 重新產生 public/示範名單.xlsx
 架構重點：**只有一份渲染邏輯** `renderPerson(模板, 人, 素材, 單人覆寫)`（`src/core/render.ts`），編輯器預覽、問題檢查、批次匯出都呼叫它。版型計算（獎牌排列、文字縮放、照片擺放、單人覆寫換算）是 `src/core/` 底下的純函式，有單元測試。
 
 示範素材全部用程式畫出來（`src/core/demo.ts`），不含任何真人照片或真實品牌。
+
+## English summary
+
+**批次套版 (Batch Template)** is a browser-only bulk image maker. Put in a layered design (background, foreground ribbon, logos), a spreadsheet of people, their cut-out photos and award badge images, and it renders one image per person — names, titles, photo and a variable number of award badges laid out automatically — then downloads them all as a zip (WebP / JPG / PNG).
+
+- Everything runs locally in your browser; no files are uploaded, no account, no server.
+- Spreadsheet: sheet 1 = one person per row; sheet 2 named 「獎項」 = `編號 (ID) | 獎項 (award name)`, one award per row. Badge images are matched by file name = award name.
+- **The UI is currently in Traditional Chinese only.**
 
 ## 授權
 
