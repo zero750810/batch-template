@@ -3,6 +3,8 @@
 ![批次套版：背景＋人像＋彩帶標誌＋文字獎牌＝完成圖](docs/主圖.png)
 
 用一張設計好的版型，依名單**批次產生每個人的頒獎圖**（也能做證書、榜單）。
+**👉 線上試用：https://batch-template.zero0810.workers.dev**（按「載入示範」就能玩）
+
 整個工具在你的瀏覽器裡執行：**不上傳任何檔案、不需要帳號、不需要伺服器**。
 
 ![編輯器](docs/screenshots/02-編輯器-9顆獎牌.png)
@@ -115,6 +117,7 @@ pnpm demo:xlsx      # 重新產生 public/示範名單.xlsx
 
 - Everything runs locally in your browser; no files are uploaded, no account, no server.
 - Spreadsheet: sheet 1 = one person per row; sheet 2 named 「獎項」 = `編號 (ID) | 獎項 (award name)`, one award per row. Badge images are matched by file name = award name.
+- Try it: https://batch-template.zero0810.workers.dev
 - **The UI is currently in Traditional Chinese only.**
 
 ## 授權
