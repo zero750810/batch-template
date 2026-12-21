@@ -20,4 +20,7 @@ pnpm e2e            # Playwright（會自己 build + preview）
 ```
 `e2e/perf.spec.ts` 量 200 張匯出秒數；`e2e/screenshots.spec.ts` 重產 `docs/screenshots/`。
 
+## 上線
+PR 合併到 `main` 就由 `.github/workflows/deploy.yml` 自動上線，不用手動部署。開 PR 前先在本機跑完上面的驗證（GitHub 上只部署、不檢查）。要退回就在 GitHub 按 Revert 再合併。
+
 領域名詞與驗證方式見 `docs/領域筆記/README.md`。
