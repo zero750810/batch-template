@@ -3,7 +3,7 @@ import type { Award, Person, PersonOverrides, Template } from './types'
 import type { PhotoMatch } from './photos'
 import { matchMedals } from './medalmatch'
 
-export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId' | 'missingMedal' | 'unusedMedal'
+export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId' | 'dupId' | 'missingMedal' | 'unusedMedal'
 
 export interface Issue {
   key: string
@@ -25,6 +25,7 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   multiPhoto: '照片對到多人',
   unusedPhoto: '照片對不到人',
   blankId: '編號空白',
+  dupId: '編號重複',
   missingMedal: '找不到獎牌圖',
   unusedMedal: '獎牌圖沒有人用到',
 }
@@ -58,6 +59,9 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   }
   for (const p of people) {
     if (p.idBlank) out.push({ key: `blankid:${p.id}`, kind: 'blankId', personId: p.id, title: `${p.id} ${p.name}`.trim(), detail: '這一列的編號是空白，獎項與照片（用編號對應時）會對不上，請補上編號' })
+  }
+  for (const p of people) {
+    if (p.idDup) out.push({ key: `dupid:${p.id}`, kind: 'dupId', personId: p.id, title: nameOf(p), detail: '名單上有別人用同一個編號，獎項會全部算給第一位。不同人請給不同編號；同一個人只留一列，獎項寫在「獎項」表' })
   }
   for (const m of match.multi) {
     const names = m.personIds.map((id) => people.find((x) => x.id === id)).filter(Boolean).map((p) => p!.name).join('、')

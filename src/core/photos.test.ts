@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchPhotos } from './photos'
+import { matchPhotos, photosToReplace } from './photos'
 import type { Person } from './types'
 
 const P = (id: string, name: string, extra: Record<string, string> = {}): Person => ({ id, name, fields: { 編號: id, 姓名: name, ...extra }, awards: [] })
@@ -46,4 +46,32 @@ describe('照片對應', () => {
     expect(r.missing).toEqual(['2'])
     expect(r.unused).toEqual(['路人.png'])
   })
+})
+
+describe('換照片：新照片用姓名當檔名，名單卻指定了別的檔名', () => {
+  const people = [P('001', '王小明', { 照片檔名: '001.png' }), P('002', '陳美麗', { 照片檔名: '002.png' }), P('003', '林志豪')]
+  it('以新照片為準；名單沒指定的照原本規則', () => {
+    expect(photosToReplace(people, ['王小明.jpg', '002-新.png', '林志豪.png'])).toEqual([{ personId: '001', file: '王小明.jpg' }, { personId: '002', file: '002-新.png' }])
+  })
+  it('名單指定的那張也一起放進來就照名單；同名同姓不猜', () => {
+    expect(photosToReplace(people, ['001.png', '王小明.jpg'])).toEqual([])
+    expect(photosToReplace([...people, P('009', '王小明')], ['王小明.jpg'])).toEqual([])
+  })
+  it('原本用姓名對到的，換成另一種副檔名也會換', () => {
+    const one = [P('001', '王小明')]
+    expect(photosToReplace(one, ['王小明.png'], { '001': '王小明.jpg' })).toEqual([{ personId: '001', file: '王小明.png' }])
+    expect(photosToReplace(one, ['王小明.png'])).toEqual([]) // 原本沒照片，照原本規則對
+  })
+})
+
+it('編號互為開頭（1 和 1-2）時，照片歸編號較長的那個', () => {
+  const people = [P('1', '甲'), P('1-2', '乙')]
+  expect(matchPhotos(people, ['1-2-乙.png']).byPerson).toEqual({ '1-2': '1-2-乙.png' })
+  expect(matchPhotos(people, ['1-2-乙.png', '1-甲.png']).byPerson).toEqual({ '1': '1-甲.png', '1-2': '1-2-乙.png' })
+  expect(photosToReplace([P('1', '甲', { 照片檔名: 'a.png' }), P('1-2', '乙', { 照片檔名: 'b.png' })], ['1-2-乙.png'])).toEqual([{ personId: '1-2', file: '1-2-乙.png' }])
+})
+
+it('只差大小寫的兩個檔，名單寫哪個就用哪個', () => {
+  expect(matchPhotos([P('1', '甲', { 照片檔名: 'A.png' })], ['A.PNG', 'A.png']).byPerson).toEqual({ '1': 'A.png' })
+  expect(matchPhotos([P('1', '甲', { 照片檔名: 'A.PNG' })], ['A.PNG', 'A.png']).byPerson).toEqual({ '1': 'A.PNG' })
 })

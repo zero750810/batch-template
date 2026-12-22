@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
-import { alignLayer, type AlignHow, assetUrl, medalMatch, selectedLayer, setLayerImage, state } from '../store'
+import { currentPerson, photoMatch, alignLayer, type AlignHow, assetUrl, medalMatch, selectedLayer, setLayerImage, state } from '../store'
+import { usePackageIn } from '../usePackageIn'
 import Icon from './Icon.vue'
 import Num from './Num.vue'
 import TextStyleEditor from './TextStyleEditor.vue'
@@ -39,6 +40,13 @@ async function onImage(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f || !l.value) return
   try { await setLayerImage(l.value.id, f) } catch { message.error('這張圖片讀不進來，請用 PNG、WebP 或 JPG') }
+}
+const { givePhoto } = usePackageIn()
+const photoInput = ref<HTMLInputElement>()
+async function onPhoto(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  ;(e.target as HTMLInputElement).value = ''
+  if (currentPerson.value) await givePhoto(currentPerson.value.id, f)
 }
 const aligns: { how: AlignHow; tip: string; line: string; box: Record<string, number> }[] = [
   { how: 'left', tip: '靠左（貼齊畫面左邊）', line: 'M2 2v12', box: { x: 4, y: 4, width: 8, height: 3.5 } },
@@ -102,6 +110,10 @@ const pct = (v: number) => Math.round(v * 1000) / 10
 
       <template v-else-if="l.type === 'photo'">
         <div class="section-title">人像照片</div>
+        <template v-if="currentPerson">
+          <button class="btn mb-3" data-testid="person-photo" @click="photoInput?.click()"><Icon name="upload" :size="15" />{{ photoMatch.byPerson[currentPerson.id] ? '換照片' : '選照片' }}：{{ currentPerson.name }}</button>
+          <input ref="photoInput" type="file" accept="image/png,image/webp,image/jpeg" class="hidden" @change="onPhoto" />
+        </template>
         <p class="text-[12px] leading-relaxed text-muted">每個人會換成自己的照片。照片在這個框裡等比縮放、貼齊框的下緣置中，所以框的下緣要放在彩帶底下，才會被彩帶蓋住。<br /><br />想只改某一個人的位置或大小：打開上方的「只調這個人」。</p>
       </template>
 

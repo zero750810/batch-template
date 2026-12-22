@@ -1,10 +1,10 @@
-import { computed, reactive, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { imageHasOpaqueEdges } from './core/alpha'
 import { boxToOverride, effectiveBox } from './core/box'
 import { newLayer, uid } from './core/defaults'
 import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
 import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
-import { matchPhotos } from './core/photos'
+import { matchPhotos, PHOTO_COLUMN, photosToReplace } from './core/photos'
 import type { Assets, ImageInfo } from './core/render'
 import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
 import * as storage from './core/storage'
@@ -28,6 +28,12 @@ export const state = reactive({
   selectedLayerId: '',
   solo: false,
   tab: 'layers' as 'layers' | 'data' | 'issues',
+  /** 中間看的是單張編輯，還是全部的縮圖牆 */
+  view: 'edit' as 'edit' | 'wall',
+  /** 從縮圖牆點開一張：只放大、只調這個人，不出現改版型的面板 */
+  focus: false,
+  /** 整包裡網站處理不了、要請 AI 修的地方 */
+  packageProblems: [] as string[],
   /** 0 = 自動縮放到視窗 */
   zoom: 0,
   /** 圖片、字型載入完成就加一，通知畫布重畫 */
@@ -296,6 +302,7 @@ async function registerFont(meta: FontMeta, blob: Blob) {
 
 // ---------- 名單與照片 ----------
 export function applyRoster(r: ParsedRoster, fileName: string) {
+  const before = new Map(people.value.map((p) => [`${p.id}\n${p.name}`, photoMatch.value.byPerson[p.id]]))
   state.headers = r.headers
   state.rawRows = r.rows
   state.awardRows = r.awardRows
@@ -304,30 +311,83 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
   state.rosterName = fileName
   state.overrides = {}
   state.currentPersonId = people.value[0]?.id ?? ''
+  // 在網站上換過照片後又匯入同一份名單：名單寫的還是舊檔名，已經不在了，就沿用換好的那張
+  const missing = new Set(photoMatch.value.missing)
+  people.value.forEach((p, i) => {
+    const had = missing.has(p.id) && before.get(`${p.id}\n${p.name}`)
+    if (had) state.rawRows[i][PHOTO_COLUMN] = had
+  })
 }
 
 export async function importRosterFile(file: File) {
   await withBusy('正在讀取名單…', async () => applyRoster(await readRosterFile(file), file.name))
 }
 
-export async function addPhotoFiles(files: File[]) {
-  return withBusy(`正在處理 ${files.length} 張照片…`, () => addPhotoFilesInner(files))
+/** bad＝打不開、已略過的檔名；saved＝false 表示瀏覽器空間不夠，關掉分頁就會不見 */
+export interface PhotosAdded { count: number; bad: string[]; saved: boolean }
+
+export async function addPhotoFiles(files: File[]): Promise<PhotosAdded> {
+  return withBusy(`正在處理 ${files.length} 張照片…`, async () => {
+    const before = { ...photoMatch.value.byPerson }
+    const r = await storePhotos(files)
+    const moves = photosToReplace(people.value, r.names, before)
+    const old = moves.map((x) => before[x.personId])
+    for (const x of moves) pointPhoto(x.personId, x.file)
+    const saved = await dropReplaced(old)
+    state.imageVersion++
+    return { count: r.names.length, bad: r.bad, saved: r.saved && saved }
+  })
 }
 
-async function addPhotoFilesInner(files: File[]) {
-  const imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
-  for (const f of imgs) {
-    const info = await decodeImage(f)
+async function storePhotos(files: File[]) {
+  const names: string[] = [], bad: string[] = []
+  let saved = true
+  for (const f of files) {
+    if (!/^image\//.test(f.type) && !/\.(png|webp|jpe?g)$/i.test(f.name)) continue
+    let info: ImageInfo
+    try { info = await decodeImage(f) } catch { bad.push(f.name); continue }
     const meta: PhotoFileMeta = { name: f.name, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) }
     runtime.photoBlobs.set(f.name, f)
     runtime.photoImages.set(f.name, info)
     const i = state.photoFiles.findIndex((x) => x.name === f.name)
     if (i >= 0) state.photoFiles[i] = meta
     else state.photoFiles.push(meta)
-    await storage.putBlob(`photo:${f.name}`, f)
+    names.push(f.name)
+    try { await storage.putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
   }
+  return { names, bad, saved }
+}
+
+/** 名單的列和 people 一對一，順序相同 */
+function pointPhoto(personId: string, file: string) {
+  const i = people.value.findIndex((p) => p.id === personId)
+  if (i >= 0) state.rawRows[i][PHOTO_COLUMN] = file
+}
+
+/** 被換掉、已經沒有人用的舊照片移除。先把新的對應存好才刪，這時關掉分頁也不會兩張都沒有 */
+async function dropReplaced(old: (string | undefined)[]): Promise<boolean> {
+  try { await storage.putMeta(snapshot()) } catch (e) { console.warn('瀏覽器存不下', e); return false }
+  for (const f of new Set(old)) if (f && photoMatch.value.unused.includes(f)) await removePhoto(f)
+  return true
+}
+
+/** 直接替某個人選一張照片，檔名不用對得上，也不會動到其他人。照片打不開會丟錯 */
+export async function assignPhoto(personId: string, file: File): Promise<{ saved: boolean }> {
+  const p = people.value.find((x) => x.id === personId)
+  if (!p) return { saved: true }
+  const old = photoMatch.value.byPerson[personId]
+  const ext = /\.(png|webp|jpe?g)$/i.exec(file.name)?.[0].toLowerCase() ?? '.png'
+  const base = `${p.id}-${p.name}`.replace(/[\\/:*?"<>|]/g, '_')
+  // 一律用沒人用過的檔名（不看大小寫和副檔名），才不會蓋掉別人也在用的那張
+  const stems = new Set(state.photoFiles.map((f) => stemOf(f.name).toLowerCase()))
+  let stem = base
+  for (let i = 2; stems.has(stem.toLowerCase()); i++) stem = `${base}(${i})`
+  const r = await storePhotos([new File([file], stem + ext, { type: file.type })])
+  if (r.bad.length) throw new Error('照片打不開')
+  pointPhoto(personId, stem + ext)
+  const saved = await dropReplaced([old])
   state.imageVersion++
-  return imgs.length
+  return { saved: r.saved && saved }
 }
 
 export async function removePhoto(name: string) {
@@ -350,6 +410,34 @@ export async function removeAllPhotos() {
 // ---------- 換人與單人微調 ----------
 export function gotoPerson(id: string) {
   state.currentPersonId = id
+}
+
+/** 從縮圖牆點開後，回去時要捲到的那個人 */
+export const wallFocus = ref('')
+
+/** 縮圖牆點一張：放大來看，而且只調這個人。文字太長要改的是大家共用的文字框，就直接選到那個框 */
+export function openFromWall(personId: string, textLayerId?: string) {
+  gotoPerson(personId)
+  state.solo = !textLayerId
+  state.selectedLayerId = textLayerId ?? state.template.layers.find((l) => l.type === 'photo')?.id ?? ''
+  state.focus = !textLayerId
+  state.zoom = 0
+  state.view = 'edit'
+  wallFocus.value = personId
+}
+
+export function showWall() {
+  if (wallFocus.value) wallFocus.value = state.currentPersonId // 看到別人那張了，就捲到別人
+  state.solo = false
+  state.focus = false
+  state.view = 'wall'
+}
+
+/** 離開放大調整，去改大家共用的版型 */
+export function editTemplate() {
+  state.solo = false
+  state.focus = false
+  state.view = 'edit'
 }
 
 export function personOverrides(id: string): PersonOverrides | undefined {
@@ -445,13 +533,15 @@ interface Meta {
   photoFiles: PhotoFileMeta[]
   overrides: Record<string, PersonOverrides>
   currentPersonId: string
+  view?: 'edit' | 'wall'
+  packageProblems?: string[]
 }
 
 function snapshot(): Meta {
   return JSON.parse(JSON.stringify({
     v: 1, template: state.template, headers: state.headers, rawRows: state.rawRows, awardRows: state.awardRows,
     idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, photoFiles: state.photoFiles,
-    overrides: state.overrides, currentPersonId: state.currentPersonId,
+    overrides: state.overrides, currentPersonId: state.currentPersonId, view: state.focus ? 'wall' : state.view, packageProblems: state.packageProblems,
   }))
 }
 
@@ -483,6 +573,8 @@ export async function restore(): Promise<boolean> {
     state.rosterName = meta.rosterName
     state.overrides = meta.overrides
     state.currentPersonId = meta.currentPersonId
+    state.view = meta.view ?? 'edit'
+    state.packageProblems = meta.packageProblems ?? []
     state.imageVersion++
     return true
   } catch (e) {
@@ -494,7 +586,7 @@ export async function restore(): Promise<boolean> {
 let saveTimer: number | undefined
 export function startAutosave() {
   watch(
-    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName],
+    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName, state.view, state.packageProblems],
     () => {
       clearTimeout(saveTimer)
       saveTimer = window.setTimeout(() => { void storage.putMeta(snapshot()) }, 400)
@@ -506,6 +598,11 @@ export function startAutosave() {
 export async function clearEverything() {
   clearTimeout(saveTimer)
   await storage.clearAllStorage()
+  resetState()
+}
+
+function resetState() {
+  clearTimeout(saveTimer)
   runtime.assetBlobs.clear(); runtime.assetImages.clear()
   runtime.photoBlobs.clear(); runtime.photoImages.clear()
   runtime.fontBlobs.clear()
@@ -517,10 +614,16 @@ export async function clearEverything() {
   state.currentPersonId = ''
   state.selectedLayerId = ''
   state.solo = false
+  state.focus = false
+  state.view = 'edit'
+  state.packageProblems = []
   state.imageVersion++
 }
 
-/** 示範與測試用：直接把整套資料放進來（單一入口，避免到處改 state） */
+/**
+ * 把整套資料放進來（示範、AI 的整包共用的單一入口）。
+ * 先把圖全部解開，確定可以用才換掉舊的；解不開的圖略過，檔名放進回傳的 bad。
+ */
 export async function loadProject(p: {
   template: Template
   assetBlobs: Record<string, Blob>
@@ -528,22 +631,58 @@ export async function loadProject(p: {
   rosterName: string
   photos: File[]
   medals?: File[]
-}) {
-  await clearEverything()
-  for (const a of p.template.assets) {
-    const b = p.assetBlobs[a.id]
-    runtime.assetBlobs.set(a.id, b)
-    runtime.assetImages.set(a.id, await decodeImage(b))
-    await storage.putBlob(`asset:${a.id}`, b)
+}): Promise<{ bad: string[]; saved: boolean }> {
+  const bad: string[] = []
+  const open = async (b: Blob, name: string) => {
+    try { return await decodeImage(b) } catch { bad.push(name); return null }
   }
-  await addPhotoFiles(p.photos)
-  if (p.medals?.length) await addMedalFiles(p.medals)
-  // 獎牌圖先放在暫時的空模板裡，換上正式模板時一起帶過去
-  const lib = state.template.medals.slice()
-  p.template.medals = [...(p.template.medals ?? []), ...lib]
-  p.template.assets.push(...state.template.assets.filter((a) => lib.some((m) => m.id === a.id)))
+  const layerImgs: { id: string; blob: Blob; info: ImageInfo }[] = []
+  for (const a of p.template.assets) {
+    const info = await open(p.assetBlobs[a.id], a.name)
+    if (info) layerImgs.push({ id: a.id, blob: p.assetBlobs[a.id], info })
+  }
+  const medals: { id: string; file: File; info: ImageInfo }[] = []
+  for (const f of p.medals ?? []) {
+    const info = await open(f, f.name)
+    if (info) medals.push({ id: uid('a'), file: f, info })
+  }
+  const photos: { file: File; info: ImageInfo }[] = []
+  for (const f of p.photos) {
+    const info = await open(f, f.name)
+    if (info) photos.push({ file: f, info })
+  }
+
+  resetState()
+  const ok = new Set(layerImgs.map((a) => a.id))
+  p.template.assets = p.template.assets.filter((a) => ok.has(a.id))
+  for (const l of p.template.layers) if (l.type === 'image' && l.assetId && !ok.has(l.assetId)) l.assetId = null
+  for (const a of layerImgs) { runtime.assetBlobs.set(a.id, a.blob); runtime.assetImages.set(a.id, a.info) }
+  p.template.medals ??= []
+  for (const m of medals) {
+    runtime.assetBlobs.set(m.id, m.file); runtime.assetImages.set(m.id, m.info)
+    p.template.assets.push({ id: m.id, name: m.file.name, mime: m.file.type || 'image/png' })
+    p.template.medals.push({ id: m.id, file: m.file.name })
+  }
+  for (const { file: f, info } of photos) {
+    runtime.photoBlobs.set(f.name, f); runtime.photoImages.set(f.name, info)
+    state.photoFiles.push({ name: f.name, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) })
+  }
   applyRoster(p.roster, p.rosterName)
   state.selectedLayerId = ''
   state.template = p.template // 最後才放模板：畫面這時才離開首頁，使用者看到的一定是完整的
   state.imageVersion++
+
+  let saved = true
+  try {
+    await storage.replaceAll([
+      ...[...runtime.assetBlobs].map(([id, b]): [string, unknown] => [`asset:${id}`, b]),
+      ...[...runtime.photoBlobs].map(([n, b]): [string, unknown] => [`photo:${n}`, b]),
+      ['meta', snapshot()],
+    ])
+  } catch (e) {
+    console.warn('瀏覽器存不下', e)
+    saved = false
+    await storage.clearAllStorage().catch(() => {}) // 舊的已經從畫面上換掉，別留下新舊混在一起的存檔
+  }
+  return { bad, saved }
 }

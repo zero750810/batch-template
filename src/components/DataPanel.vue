@@ -4,10 +4,12 @@ import { NSelect, useMessage } from 'naive-ui'
 import { demoMedalZip } from '../core/demo-medals'
 import { normalizeMedalName, stemOf } from '../core/medalmatch'
 import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, state } from '../store'
+import { usePackageIn } from '../usePackageIn'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
 
 const message = useMessage()
+const { reportPhotos } = usePackageIn()
 const colOptions = computed(() => state.headers.map((h) => ({ label: h, value: h })))
 const personOf = (file: string) => people.value.filter((p) => photoMatch.value.byPerson[p.id] === file)
 const matchedCount = computed(() => Object.keys(photoMatch.value.byPerson).length)
@@ -29,9 +31,7 @@ async function onRoster(files: File[]) {
 }
 async function onPhotos(files: File[]) {
   try {
-    const n = await addPhotoFiles(files)
-    if (!n) message.warning('沒有找到圖片檔，照片請用 PNG、WebP 或 JPG')
-    else message.success(`已放入 ${n} 張照片`)
+    reportPhotos(await addPhotoFiles(files))
   } catch (e) {
     message.error('有照片讀不進來')
     console.error(e)
@@ -68,10 +68,17 @@ async function downloadDemoMedals() {
       <div class="flex flex-col items-center gap-1 py-1">
         <Icon name="table" :size="22" />
         <div class="text-[13px] font-bold text-ink">{{ state.rosterName ? '換一份名單' : '把名單拖到這裡，或點一下選檔' }}</div>
-        <div class="text-[12px]">第一張表一人一列；另一張叫「獎項」的表，兩欄：編號、獎項，一個獎一列</div>
       </div>
     </DropZone>
-    <a class="mt-1.5 inline-block text-[12px] text-accent underline" href="./示範名單.xlsx" download>下載範例 Excel 看格式</a>
+    <details class="mt-2 rounded-lg border border-line bg-white px-3 py-2 text-[12px] leading-relaxed text-muted" data-testid="roster-help">
+      <summary class="cursor-pointer font-bold text-ink">名單怎麼寫？一個人有好幾個獎呢？</summary>
+      <p class="mt-1.5">第一張工作表，一個人一列：</p>
+      <table class="mini-table"><tbody><tr><th>編號</th><th>姓名</th><th>職稱</th></tr><tr><td>001</td><td>王小明</td><td>經理</td></tr><tr><td>002</td><td>陳美麗</td><td>主任</td></tr></tbody></table>
+      <p class="mt-2">第二張工作表取名「獎項」，<b class="text-ink">有幾個獎就寫幾列</b>，編號重複寫：</p>
+      <table class="mini-table"><tbody><tr><th>編號</th><th>獎項</th></tr><tr><td>001</td><td>年度金獎</td></tr><tr><td>001</td><td>最佳新人獎</td></tr><tr><td>002</td><td>年度金獎</td></tr></tbody></table>
+      <p class="mt-1.5">王小明就會有兩顆獎牌，由上到下的順序就是排列順序。</p>
+    </details>
+    <a class="mt-1.5 inline-block text-[12px] text-accent underline" href="./示範名單.xlsx" download>下載範例 Excel</a>
 
     <div v-if="people.length" class="mt-3 rounded-lg border border-line bg-white p-3 text-[13px]" data-testid="roster-summary">
       <div class="font-bold">{{ state.rosterName }}</div>
@@ -136,6 +143,7 @@ async function downloadDemoMedals() {
     <details class="mt-2 rounded-lg border border-line bg-white px-3 py-2 text-[12px] leading-relaxed text-muted">
       <summary class="cursor-pointer font-bold text-ink">獎牌圖檔名怎麼取才對得上？</summary>
       <p class="mt-1">檔名（不含副檔名）要和 Excel「獎項」表裡的獎項名稱<b>一模一樣</b>。例如獎項寫 <b>年度之星達成8次</b>，圖就取名 <b>年度之星達成8次.png</b>。前後的空白、全形或半形空白不影響，其他字（包含大小寫）都要相同。獎項名稱和「達成幾次」都要印在圖上，這裡只負責對應和排版。</p>
+      <p class="mt-1.5">同一個獎只要放<b>一張圖</b>，得獎的人會一起用。一個人有好幾個獎，是在 Excel「獎項」表寫好幾列，圖不用另外做。</p>
       <button class="btn btn-sm mt-2" data-testid="demo-medals" @click="downloadDemoMedals"><Icon name="download" :size="13" />下載示範獎牌圖看檔名格式</button>
     </details>
 

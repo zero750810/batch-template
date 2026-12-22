@@ -54,7 +54,7 @@ export function parsePackage(json: unknown, files: string[], headers: string[]):
     }
     let layer: Layer
     if (raw.type === 'image') {
-      const file = str(raw.file).replace(/^\.?\//, '')
+      const file = str(raw.file).replace(/\\/g, '/').replace(/^\.?\//, '').normalize('NFC')
       if (!have.has(file)) {
         problems.push(`「${name}」要用的圖不在整包裡：${file || '（沒有寫檔名）'}`)
         layer = { ...base, type: 'image', assetId: null }

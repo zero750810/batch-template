@@ -101,6 +101,8 @@ export interface Person {
   awards: Award[]
   /** 名單有編號欄，但這一列的編號是空白（編號暫用「第N列」） */
   idBlank?: boolean
+  /** 名單上有別人用同一個編號（第二個以後的 id 會加上「(2)」，才不會共用照片和微調） */
+  idDup?: boolean
 }
 
 /** 單人微調：相對於模板的位移與縮放 */

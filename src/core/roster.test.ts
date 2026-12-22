@@ -40,3 +40,9 @@ describe('名單解析', () => {
     expect(people.map((p) => [p.id, p.name])).toEqual([['1', '甲'], ['2', '乙']])
   })
 })
+
+it('編號重複：每列仍是各自的人，並標記重複；獎項算給第一位', () => {
+  const r = parseSheets([{ name: '名單', rows: [['編號', '姓名'], ['001', '甲'], ['001', '乙'], ['002', '丙']] }, { name: '獎項', rows: [['編號', '獎項'], ['001', '金獎']] }])
+  const { people } = buildPeople(r.rows, r.awardRows, r.idColumn, r.nameColumn)
+  expect(people.map((p) => [p.id, !!p.idDup, p.awards.length])).toEqual([['001', true, 1], ['001(2)', true, 0], ['002', false, 0]])
+})
