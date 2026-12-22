@@ -72,11 +72,18 @@ export function buildPeople(
   idColumn: string | null,
   nameColumn: string | null,
 ): BuiltPeople {
+  const givenOf = (r: Record<string, string>) => (idColumn ? (r[idColumn] ?? '').trim() : '')
+  const count = new Map<string, number>()
+  for (const r of rows) count.set(givenOf(r), (count.get(givenOf(r)) ?? 0) + 1)
+  const used = new Set<string>()
   const people: Person[] = rows.map((r, i) => {
-    const given = idColumn ? (r[idColumn] ?? '').trim() : ''
+    const given = givenOf(r)
     // 有編號欄但這列空白：用「第N列」，不會跟真實編號（通常是數字或代號）撞號
-    const id = given || (idColumn ? `第${i + 1}列` : String(i + 1))
-    return { id, name: (nameColumn ? r[nameColumn] : '') || '', fields: r, awards: [], ...(idColumn && !given ? { idBlank: true } : {}) }
+    let id = given || (idColumn ? `第${i + 1}列` : String(i + 1))
+    const base = id
+    for (let n = 2; used.has(id) || (id !== given && count.has(id)); n++) id = `${base}(${n})`
+    used.add(id)
+    return { id, name: (nameColumn ? r[nameColumn] : '') || '', fields: r, awards: [], ...(idColumn && !given ? { idBlank: true } : {}), ...(given && count.get(given)! > 1 ? { idDup: true } : {}) }
   })
   const byId = new Map(people.map((p) => [p.id, p]))
   const orphanAwards: BuiltPeople['orphanAwards'] = []

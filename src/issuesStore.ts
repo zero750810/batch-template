@@ -1,11 +1,31 @@
 import { computed, reactive, watch } from 'vue'
 import { computeIssues, NOTICE_KINDS, type Issue } from './core/issues'
-import { assets, orphanAwards, people, photoMatch, photoMeta, state } from './store'
+import { normalizeMedalName } from './core/medalmatch'
+import { assets, medalMatch, orphanAwards, people, photoMatch, photoMeta, state } from './store'
 
 export const issuesState = reactive({ list: [] as Issue[], computing: false, checked: false })
 
 /** 問題數（提醒類不算，提醒不影響匯出） */
 export const issueCount = computed(() => issuesState.list.filter((i) => !NOTICE_KINDS.includes(i.kind)).length)
+
+/** 縮圖牆用：每個人要看的地方。影響好幾個人的問題，每個人都算 */
+export const issuesByPerson = computed(() => {
+  const m = new Map<string, Issue[]>()
+  const add = (id: string, i: Issue) => m.set(id, [...(m.get(id) ?? []), i])
+  for (const i of issuesState.list) {
+    if (NOTICE_KINDS.includes(i.kind) || !i.personId) continue
+    if (i.kind === 'missingMedal') {
+      const name = medalMatch.value.missing.find((x) => i.key === `missingMedal:${x.name}`)?.name
+      const key = name && normalizeMedalName(name)
+      for (const p of people.value) if (p.id === i.personId || p.awards.some((a) => normalizeMedalName(a.name) === key)) add(p.id, i)
+    } else if (i.kind === 'multiPhoto') {
+      for (const id of photoMatch.value.multi.find((x) => i.key === `multi:${x.file}`)?.personIds ?? [i.personId]) add(id, i)
+    } else add(i.personId, i)
+  }
+  return m
+})
+/** 不屬於某一個人的問題（照片或獎項對不到人） */
+export const looseIssues = computed(() => issuesState.list.filter((i) => !NOTICE_KINDS.includes(i.kind) && !i.personId))
 
 let token = 0
 let timer: number | undefined

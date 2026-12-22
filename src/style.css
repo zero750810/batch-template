@@ -77,3 +77,7 @@ body {
 .scroll-thin::-webkit-scrollbar-thumb:hover { background: #bfb399; }
 
 .n-input-number, .n-select, .n-input { --n-font-size: 13px; }
+
+.mini-table { margin-top: 4px; border-collapse: collapse; width: 100%; color: var(--color-ink); }
+.mini-table th, .mini-table td { border: 1px solid var(--color-line); padding: 2px 8px; text-align: left; font-weight: 400; }
+.mini-table th { background: #f7f3e8; font-weight: 700; }

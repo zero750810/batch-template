@@ -3,12 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="批次套版：用一張設計好的版型，依名單批次產生每人一張的頒獎圖。全部在你的瀏覽器裡完成，不上傳任何資料。" />
+    <meta name="description" content="批次套版：用一張設計好的版型，依名單批次產生每人一張的頒獎圖。全部在你的瀏覽器裡完成，不上傳任何資料。AI 請讀 /ai 的說明書，就能幫使用者把整包準備好。" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="alternate" type="text/markdown" title="給 AI 的說明書" href="./ai.md" />
     <title>批次套版</title>
+    <script>document.documentElement.className = 'js'</script>
+    <style>.js #ai-guide { display: none }</style>
   </head>
   <body>
     <div id="app"></div>
+    <!-- 不執行網頁程式的 AI 讀到的就是這一段；一般人看不到，程式啟動後會拿掉 -->
+    <main id="ai-guide"><!--給AI的說明書--></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

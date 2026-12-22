@@ -196,7 +196,7 @@ const soloName = computed(() => currentPerson.value?.name || currentPerson.value
 
 <template>
   <div ref="wrap" class="workspace relative flex h-full w-full flex-col overflow-hidden" @wheel="onWheel">
-    <div v-if="state.solo" class="z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-gold px-4 py-1.5 text-[13px] text-[#2a1d08]" data-testid="solo-banner">
+    <div v-if="state.solo && !state.focus" class="z-10 flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-gold px-4 py-1.5 text-[13px] text-[#2a1d08]" data-testid="solo-banner">
       <Icon name="user" :size="16" />
       <span class="whitespace-nowrap font-bold">正在單獨調整：{{ soloName }}</span>
       <span class="hidden opacity-80 min-[1500px]:inline">拖動照片、縮放獎牌區，只會改變這個人，不影響其他人</span>

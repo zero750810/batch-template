@@ -9,11 +9,10 @@ test('主流程：載入示範 → 換人 → 單人微調 → 匯出 zip；全�
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
 
-  // 首頁：三步驟說明
+  // 首頁：請 AI 準備 → 把整包放進來
   await page.goto('/')
-  await expect(page.getByTestId('welcome')).toContainText('放模板')
-  await expect(page.getByTestId('welcome')).toContainText('放名單、照片與獎牌圖')
-  await expect(page.getByTestId('welcome')).toContainText('檢查並下載')
+  await expect(page.getByTestId('ai-prompt')).toContainText('/ai')
+  await expect(page.getByTestId('welcome')).toContainText('把整包放進來')
   await page.getByTestId('load-demo').click()
   await expect(page.getByTestId('welcome')).toHaveCount(0, { timeout: 60_000 })
   await expect(page.getByTestId('issues-btn')).toContainText('沒有問題', { timeout: 30_000 })
