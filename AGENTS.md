@@ -23,13 +23,11 @@ pnpm e2e            # Playwright（會自己 build + preview）
 `e2e/perf.spec.ts` 量 200 張匯出秒數；`e2e/screenshots.spec.ts` 重產 `docs/screenshots/`。
 
 ## 合併與上線
-- 合併到 `main` 不會上線，網站不變。開 PR 前先在本機跑完上面的驗證（GitHub 上不檢查）。
-- 上線要維護者明確說「上線」。先用白話列出這批改了什麼，他同意後才觸發，`commit` 填他同意的那一版：
-  `gh api -X POST repos/zero750810/batch-template/actions/workflows/deploy.yml/dispatches -f ref=main -f 'inputs[commit]=<40 碼>'`
-- 目前上線的是哪一版：最近一次成功的「上線 …」標題裡的編號。
-  `gh api 'repos/zero750810/batch-template/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1' -q '.workflow_runs[0].display_title'`
-- 合併了還沒上線的：`git log --first-parent <上線中的編號>..origin/main`。
-- 退回：經維護者同意，用同一個指令填上一個好的版本。
-- 只想試流程會不會壞：`ref` 改填工作分支，只打包、不上線。
+`main` 是已合併、還沒上線的；`release` 是目前上線的版本。推動 `release` 就由 `.github/workflows/deploy.yml` 部署。
+- 合併到 `main`：網站不變。開 PR 前先在本機跑完上面的驗證（GitHub 上不檢查）。
+- 還沒上線的有哪些：`git fetch origin && git log --first-parent origin/release..origin/main`。
+- 上線：先對要上線的那一版重新安裝、打包一次，再用白話列出這批改了什麼。維護者明確說「上線」後，只推他同意的那一版：`git push origin <提交編號>:release`（不加強制）。
+- 部署失敗：重跑那一次（Re-run），不要重跑更早的紀錄，會把舊版蓋上去。
+- 退回，或急著修又不想帶上其他還沒上線的：從 `release` 開分支，還原或修好，維護者同意後推上 `release`，再合併回 `main`。不用強制推送。
 
 領域名詞與驗證方式見 `docs/領域筆記/README.md`。
