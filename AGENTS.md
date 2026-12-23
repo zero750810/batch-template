@@ -22,7 +22,12 @@ pnpm e2e            # Playwright（會自己 build + preview）
 ```
 `e2e/perf.spec.ts` 量 200 張匯出秒數；`e2e/screenshots.spec.ts` 重產 `docs/screenshots/`。
 
-## 上線
-PR 合併到 `main` 就由 `.github/workflows/deploy.yml` 自動上線，不用手動部署。開 PR 前先在本機跑完上面的驗證（GitHub 上只部署、不檢查）。要退回就在 GitHub 按 Revert 再合併。
+## 合併與上線
+`main` 是已合併、還沒上線的；`release` 是目前上線的版本。推動 `release` 就由 `.github/workflows/deploy.yml` 部署。
+- 合併到 `main`：網站不變。開 PR 前先在本機跑完上面的驗證（GitHub 上不檢查）。
+- 還沒上線的有哪些：`git fetch origin && git log --first-parent origin/release..origin/main`。
+- 上線：先對要上線的那一版重新安裝、打包一次，再用白話列出這批改了什麼。維護者明確說「上線」後，只推他同意的那一版：`git push origin <提交編號>:release`（不加強制）。
+- 部署失敗：重跑那一次（Re-run），不要重跑更早的紀錄，會把舊版蓋上去。
+- 退回，或急著修又不想帶上其他還沒上線的：從 `release` 開分支，還原或修好，維護者同意後推上 `release`，再合併回 `main`。不用強制推送。
 
 領域名詞與驗證方式見 `docs/領域筆記/README.md`。

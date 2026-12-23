@@ -1,10 +1,11 @@
-name: 合併就上線
+name: 上線
 
-# 只部署，不做檢查（檢查在開 PR 前由 AI 在本機做完）。
+# main＝已合併、還沒上線；release＝目前上線的版本。合併到 main 不會上線。
+# 維護者同意上線後，把 release 移到他同意的那一版，才會跑這裡。
+# 只部署，不做檢查（檢查在合併前由 AI 做完）。
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches: [release]
 
 permissions:
   contents: read
