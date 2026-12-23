@@ -1,16 +1,23 @@
-name: 合併就上線
+name: 上線
 
-# 只部署，不做檢查（檢查在開 PR 前由 AI 在本機做完）。
+# 合併到 main 不會上線。要上線時手動觸發，並指定要上線的版本（維護者同意的那一版）。
+# 只部署，不做檢查（檢查在合併前由 AI 做完）。從 main 以外的分支觸發只打包演練，不會上線。
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: 要上線的版本（main 上的完整 40 碼提交編號）
+        required: true
+        type: string
+
+# 「目前上線的是哪一版」就看最近一次成功的「上線 …」，格式不要改
+run-name: ${{ github.ref == 'refs/heads/main' && '上線' || '演練' }} ${{ inputs.commit }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy
+  group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -19,6 +26,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 切到指定的版本（一定要已經合併進 main）
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::版本要填完整 40 碼的提交編號"; exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::這個版本還沒合併進 main，不能上線"; exit 1
+          fi
+          git checkout --detach "$COMMIT"
       - uses: pnpm/action-setup@v6
         with:
           version: 9.12.0
@@ -28,7 +48,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vite build
+      - name: 演練（不是 main 就只打包、不上線）
+        if: github.ref != 'refs/heads/main'
+        run: npx --yes wrangler@4.176.1 deploy --dry-run
       - name: 上線到 Cloudflare
+        if: github.ref == 'refs/heads/main'
         run: npx --yes wrangler@4.176.1 deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
