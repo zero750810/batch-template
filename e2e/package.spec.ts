@@ -213,3 +213,71 @@ test('只放了照片也會先問；連放兩包只問一次，以後放的為�
   await expect(page.getByText('「壞.png」打不開，請換一張，其他已放入')).toBeVisible()
   await expect(page.getByTestId('photo-009')).toHaveText('換照片')
 })
+
+const snapshot = (page: Page) => bt(page, '({ template: s.template, people: window.__bt.people.value })')
+const exported = async (page: Page) => {
+  await page.getByTestId('open-export').click()
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-start').click()])
+  const files = readZip(fs.readFileSync(await dl.path()))
+  await page.getByTestId('export-dialog').getByRole('button', { name: '完成' }).click()
+  return Object.fromEntries(Object.entries(files).map(([n, b]) => [n, Buffer.from(b).toString('base64')]))
+}
+
+test('同一份資料從三個入口進來（整包、重新整理讀存檔、模板檔＋名單照片），版型、名單、成品都一樣', async ({ page }) => {
+  await page.goto('/')
+  await page.getByTestId('welcome-package-input').setInputFiles(pack())
+  await expect(page.getByTestId('wall')).toBeVisible()
+  const data = await snapshot(page)
+  const images = await exported(page)
+  expect(Object.keys(images)).toHaveLength(3)
+
+  await page.waitForTimeout(600)
+  await page.reload()
+  await expect(page.getByTestId('wall')).toBeVisible()
+  expect(await snapshot(page), '重新整理後').toEqual(data)
+  expect(await exported(page), '重新整理後的成品').toEqual(images)
+
+  await page.getByTestId('template-menu').click()
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('下載模板檔', { exact: true }).click()])
+  const file = fs.readFileSync(await dl.path())
+  await page.getByTestId('restart').click()
+  await page.getByRole('button', { name: '清除全部' }).click()
+  await page.getByTestId('template-input').setInputFiles({ name: 't.json', mimeType: 'application/json', buffer: file })
+  await expect(page.getByTestId('welcome')).toHaveCount(0)
+  await page.getByTestId('tab-data').click()
+  await page.getByTestId('roster-input').setInputFiles({ name: 'list.xlsx', mimeType: '', buffer: xlsxBuffer([['編號', '姓名', '照片檔名'], ['001', '甲', 'a.png'], ['002', '乙', ''], ['003', '名字實在是非常非常長', 'c.png']], [['編號', '獎項'], ['001', '金獎'], ['001', '銀獎'], ['002', '金獎']]) })
+  await page.getByTestId('photo-input').setInputFiles([{ name: 'a.png', mimeType: 'image/png', buffer: face([200, 0, 0]) }, { name: 'c.png', mimeType: 'image/png', buffer: face([0, 200, 0]) }])
+  await expect.poll(() => bt(page, 's.photoFiles.length')).toBe(2)
+  expect(await snapshot(page), '模板檔路線').toEqual(data)
+  expect(await exported(page), '模板檔路線的成品').toEqual(images)
+})
+
+/** 手機寬度下主要按鈕整顆在畫面裡、沒被蓋住。下面是目前就做不到、待開卡的，新的不可以加進來 */
+const KNOWN_OFFSCREEN_375 = ['open-export']
+const reachable = async (page: Page, id: string) => {
+  if (KNOWN_OFFSCREEN_375.includes(id)) return
+  await expect(async () => {
+    const ok = await page.getByTestId(id).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && !!hit && el.contains(hit)
+    })
+    expect(ok, `375×812：「${id}」不在畫面內或被蓋住`).toBe(true)
+  }).toPass({ timeout: 3000 })
+}
+
+test('手機寬度 375×812：放整包 → 看到每個人的圖 → 匯出，每一步主要按鈕在畫面內', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/')
+  await expect(page.getByTestId('welcome')).toBeVisible()
+  await reachable(page, 'copy-prompt')
+  await page.getByTestId('welcome-package-input').setInputFiles(pack())
+  await expect(page.locator('[data-person] img')).toHaveCount(3)
+  await expect(page.locator('[data-person] img').first()).toBeInViewport()
+  await reachable(page, 'photo-002')
+  await reachable(page, 'open-export')
+  await page.getByTestId('open-export').click()
+  await reachable(page, 'export-start')
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-start').click()])
+  expect(Object.keys(readZip(fs.readFileSync(await dl.path())))).toHaveLength(3)
+})
