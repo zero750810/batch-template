@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemoViaUi, readZip, stageBox, watchExternalRequests, webpSize } from './helpers'
+import { loadDemoViaUi, makePng, readZip, stageBox, watchExternalRequests, webpSize, xlsxBuffer } from './helpers'
 import * as fs from 'node:fs'
 
 const bt = (page: import('@playwright/test').Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
@@ -124,7 +124,6 @@ test('圖層：新增、隱藏、鎖定、排序、刪除；文字樣式', async
 })
 
 test('異常清單：缺照片、沒去背、解析度不足、文字太長、獎項對不到人、照片對到多人', async ({ page }) => {
-  const { makePng, xlsxBuffer } = await import('./helpers')
   await loadDemoViaUi(page)
   await page.getByTestId('tab-data').click()
   // 移除示範照片，改放自己造的
@@ -231,4 +230,81 @@ test('匯出可以取消', async ({ page }) => {
   await page.getByTestId('export-start').click()
   await page.getByTestId('export-cancel').click()
   await expect(page.getByTestId('export-dialog')).toContainText('已取消')
+})
+
+/** 匯出圖裡接近某個顏色的像素數 */
+const colorPixels = (page: import('@playwright/test').Page, bytes: Uint8Array, rgb: number[]) =>
+  page.evaluate(async ({ b64, rgb }) => {
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]))
+    const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d')!
+    ctx.drawImage(bmp, 0, 0)
+    const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data
+    let n = 0
+    for (let i = 0; i < d.length; i += 4) if (rgb.every((v, k) => Math.abs(d[i + k] - v) < 30)) n++
+    return n
+  }, { b64: Buffer.from(bytes).toString('base64'), rgb })
+
+test('外行路線：不載入示範，從空白用自己的圖和名單做到匯出，成品裡看得到每一樣素材', async ({ page }) => {
+  const png = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/png', buffer })
+  const solid = (w: number, h: number, c: number[]) => makePng(w, h, () => [c[0], c[1], c[2], 255])
+  const person = (c: number[]) => makePng(450, 600, (x) => (x < 75 || x > 375 ? [0, 0, 0, 0] : [c[0], c[1], c[2], 255]))
+  const BG = [20, 40, 90], RED = [210, 30, 30], PINK = [220, 40, 200], GREEN = [20, 220, 40], WHITE = [255, 255, 255]
+
+  await page.goto('/')
+  await page.getByTestId('start-blank').click()
+  // 版面改成自己要的大小
+  for (const [id, v] of [['canvas-w', '600'], ['canvas-h', '900']]) {
+    const input = page.getByTestId(id).locator('input')
+    await input.fill(v)
+    await input.blur()
+  }
+  await page.getByTestId('image-input').setInputFiles(png('背景.png', solid(600, 900, BG)))
+  await page.getByTestId('add-photo').click()
+  await page.getByTestId('add-medal').click()
+  await page.getByTestId('tab-data').click()
+  await page.getByTestId('roster-input').setInputFiles({ name: '名單.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: xlsxBuffer([['編號', '姓名'], ['1', '甲甲甲'], ['2', '乙乙乙']], [['編號', '獎項'], ['1', '金獎'], ['2', '金獎']]) })
+  await page.getByTestId('place-姓名').click()
+  await page.getByTestId('photo-input').setInputFiles([png('1-甲甲甲.png', person(RED)), png('2-乙乙乙.png', person(PINK))])
+  await page.getByTestId('medal-input').setInputFiles([png('金獎.png', solid(200, 120, GREEN))])
+  await expect(page.getByTestId('issues-btn')).toContainText('沒有問題', { timeout: 30_000 })
+
+  await page.getByTestId('open-export').click()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-start').click()])
+  const files = readZip(fs.readFileSync((await download.path())!))
+  expect(Object.keys(files).sort()).toEqual(['1-甲甲甲.webp', '2-乙乙乙.webp'])
+  for (const [name, own, other] of [['1-甲甲甲.webp', RED, PINK], ['2-乙乙乙.webp', PINK, RED]] as const) {
+    expect(webpSize(files[name]), name).toEqual({ w: 600, h: 900 })
+    expect(await colorPixels(page, files[name], BG), `${name} 背景`).toBeGreaterThan(100_000)
+    expect(await colorPixels(page, files[name], own), `${name} 自己的照片`).toBeGreaterThan(50_000)
+    expect(await colorPixels(page, files[name], other), `${name} 不該有別人的照片`).toBeLessThan(100)
+    expect(await colorPixels(page, files[name], GREEN), `${name} 獎牌圖`).toBeGreaterThan(3000)
+    expect(await colorPixels(page, files[name], WHITE), `${name} 姓名文字`).toBeGreaterThan(200)
+  }
+})
+
+test('沒有東西可存時不攔著人離開：剛開、剛開始沒改、改過（已自動存檔）都能直接關，再開還在', async ({ context }) => {
+  const dialogs: string[] = []
+  const open = async () => {
+    const page = await context.newPage()
+    page.on('dialog', (d) => { dialogs.push(d.type()); void d.accept() })
+    await page.goto('/')
+    await page.waitForFunction(() => (window as any).__bt?.state.ready)
+    return page
+  }
+  const close = async (page: import('@playwright/test').Page) => {
+    await page.locator('header').click({ position: { x: 3, y: 3 } }) // 瀏覽器要使用者點過才會跳離開提醒
+    await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })])
+  }
+  await close(await open()) // 首頁，什麼都還沒有
+  let page = await open()
+  await page.getByTestId('start-blank').click() // 剛開始、還沒改
+  await close(page)
+  page = await open()
+  await page.getByTestId('start-blank').click()
+  await page.getByTestId('add-text').click()
+  await page.waitForTimeout(1200) // 等自動存檔
+  await close(page)
+  page = await open()
+  expect(await page.evaluate(() => (window as any).__bt.state.template.layers.length)).toBe(1)
+  expect(dialogs).toEqual([])
 })
