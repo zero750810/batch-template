@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
-import { currentPerson, photoMatch, alignLayer, type AlignHow, assetUrl, medalMatch, selectedLayer, setLayerImage, state } from '../store'
+import { currentPerson, photoMatch, alignLayer, type AlignHow, assetUrl, layerBox, medalMatch, selectedLayer, setLayerBox, setLayerImage, soloPerson, state } from '../store'
 import { usePackageIn } from '../usePackageIn'
 import Icon from './Icon.vue'
 import Num from './Num.vue'
@@ -19,6 +19,12 @@ async function gotoMedalLibrary() {
   await nextTick()
   document.getElementById('medal-library')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+/** 「只調這個人」時，這個面板只能改這個人的東西；大家共用的版型設定一律收起來 */
+const solo = computed(() => !!soloPerson.value)
+/** 這一層能不能單獨調位置與大小（照片框、獎牌組） */
+const movable = computed(() => !solo.value || l.value?.type === 'photo' || l.value?.type === 'medal')
+const box = computed(() => (l.value ? layerBox(l.value) : null))
 
 const typeLabel = computed(() => (l.value ? ({ image: '圖片', photo: '照片框', text: '文字', medal: '獎牌組' })[l.value.type] : ''))
 const bindOptions = computed(() => [
@@ -61,7 +67,9 @@ const pct = (v: number) => Math.round(v * 1000) / 10
 
 <template>
   <aside class="scroll-thin h-full w-[320px] shrink-0 overflow-auto border-l border-line bg-panel p-4" data-testid="props-panel">
-    <template v-if="!l">
+    <p v-if="!l && solo" class="text-[12px] leading-relaxed text-muted" data-testid="solo-shared-note">正在只調整一個人：點畫面上的照片或獎牌區來調。版面大小是大家共用的，要改請按上方橫幅的「結束」。</p>
+
+    <template v-else-if="!l">
       <div class="section-title !mt-0">版面大小</div>
       <div class="grid grid-cols-2 gap-2">
         <Num label="寬（像素）" :value="state.template.width" :min="100" :max="8000" :precision="0" testid="canvas-w" @update:value="(v) => (state.template.width = v)" />
@@ -77,11 +85,13 @@ const pct = (v: number) => Math.round(v * 1000) / 10
     <template v-else>
       <div class="mb-3 flex items-center gap-2">
         <span class="chip">{{ typeLabel }}</span>
-        <n-input size="small" :value="l.name" data-testid="layer-name" @update:value="(v: string) => (l!.name = v)" />
+        <span v-if="solo" class="truncate text-[13px] font-bold">{{ l.name }}</span>
+        <n-input v-else size="small" :value="l.name" data-testid="layer-name" @update:value="(v: string) => (l!.name = v)" />
       </div>
 
       <div class="section-title">位置與大小</div>
-      <div v-if="!state.solo || l.type === 'photo' || l.type === 'medal'" class="mb-2" data-testid="align-row">
+      <template v-if="movable">
+      <div class="mb-2" data-testid="align-row">
         <span class="field-label">對齊畫面</span>
         <div class="inline-flex overflow-hidden rounded-md border border-line bg-white">
           <button v-for="a in aligns" :key="a.how" class="grid h-7 w-8 place-items-center border-r border-line text-muted last:border-r-0 hover:bg-accent-soft hover:text-ink" :title="a.tip" :aria-label="a.tip" :data-testid="`align-${a.how}`" @click="alignLayer(l!, a.how)">
@@ -89,16 +99,18 @@ const pct = (v: number) => Math.round(v * 1000) / 10
           </button>
         </div>
       </div>
-      <p v-else class="mb-2 text-[12px] text-muted">「只調這個人」時，只有照片框和獎牌組可以對齊畫面。</p>
       <div class="grid grid-cols-2 gap-2">
-        <Num label="左邊距離" :value="l.x" @update:value="(v) => (l!.x = v)" testid="prop-x" />
-        <Num label="上方距離" :value="l.y" @update:value="(v) => (l!.y = v)" testid="prop-y" />
-        <Num label="寬" :value="l.width" :min="1" @update:value="(v) => (l!.width = v)" testid="prop-w" />
-        <Num label="高" :value="l.height" :min="1" @update:value="(v) => (l!.height = v)" testid="prop-h" />
-        <Num label="旋轉角度" :value="l.rotation" :step="1" suffix="度" @update:value="(v) => (l!.rotation = v)" />
+        <Num label="左邊距離" :value="box!.x" @update:value="(v) => setLayerBox(l!, 'x', v)" testid="prop-x" />
+        <Num label="上方距離" :value="box!.y" @update:value="(v) => setLayerBox(l!, 'y', v)" testid="prop-y" />
+        <Num label="寬" :value="box!.width" :min="1" @update:value="(v) => setLayerBox(l!, 'width', v)" testid="prop-w" />
+        <Num label="高" :value="box!.height" :min="1" @update:value="(v) => setLayerBox(l!, 'height', v)" testid="prop-h" />
+        <Num v-if="!solo" label="旋轉角度" :value="l.rotation" :step="1" suffix="度" @update:value="(v) => (l!.rotation = v)" />
       </div>
+      <p v-if="solo" class="mt-2 text-[12px] leading-relaxed text-muted" data-testid="solo-shared-note">這裡的數字只改這個人（寬高一起等比縮放）。其他設定是大家共用的，要改請按上方橫幅的「結束」。</p>
+      </template>
+      <p v-else class="text-[12px] leading-relaxed text-muted" data-testid="solo-shared-note">這一層是大家共用的，「只調這個人」時不能改。要改請按上方橫幅的「結束」。</p>
 
-      <template v-if="l.type === 'image'">
+      <template v-if="l.type === 'image' && !solo">
         <div class="section-title">圖片</div>
         <div v-if="l.assetId" class="checker mb-2 grid h-28 place-items-center overflow-hidden rounded-lg border border-line">
           <img :src="assetUrl(l.assetId)" class="max-h-full max-w-full object-contain" alt="" />
@@ -114,10 +126,10 @@ const pct = (v: number) => Math.round(v * 1000) / 10
           <button class="btn mb-3" data-testid="person-photo" @click="photoInput?.click()"><Icon name="upload" :size="15" />{{ photoMatch.byPerson[currentPerson.id] ? '換照片' : '選照片' }}：{{ currentPerson.name }}</button>
           <input ref="photoInput" type="file" accept="image/png,image/webp,image/jpeg" class="hidden" @change="onPhoto" />
         </template>
-        <p class="text-[12px] leading-relaxed text-muted">每個人會換成自己的照片。照片在這個框裡等比縮放、貼齊框的下緣置中，所以框的下緣要放在彩帶底下，才會被彩帶蓋住。<br /><br />想只改某一個人的位置或大小：打開上方的「只調這個人」。</p>
+        <p v-if="!solo" class="text-[12px] leading-relaxed text-muted">每個人會換成自己的照片。照片在這個框裡等比縮放、貼齊框的下緣置中，所以框的下緣要放在彩帶底下，才會被彩帶蓋住。<br /><br />想只改某一個人的位置或大小：打開上方的「只調這個人」。</p>
       </template>
 
-      <template v-else-if="tl">
+      <template v-else-if="tl && !solo">
         <div class="section-title">內容</div>
         <span class="field-label">文字來源</span>
         <n-select size="small" :options="bindOptions" :value="tl.bind ?? ''" data-testid="bind-select" @update:value="onBind" />
@@ -131,7 +143,7 @@ const pct = (v: number) => Math.round(v * 1000) / 10
         <TextStyleEditor :st="tl.style" />
       </template>
 
-      <template v-else-if="ml">
+      <template v-else-if="ml && !solo">
         <div class="section-title">獎牌圖</div>
         <div class="rounded-lg border border-line bg-white p-3 text-[13px]" data-testid="medal-library-status">
           <template v-if="state.template.medals.length">
