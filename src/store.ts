@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { imageHasOpaqueEdges } from './core/alpha'
-import { boxToOverride, effectiveBox } from './core/box'
+import { boxToOverride, effectiveBox, type Box } from './core/box'
 import { newLayer, uid } from './core/defaults'
 import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
 import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
@@ -116,6 +116,29 @@ export function addLayer(type: LayerType): Layer {
   return state.template.layers[state.template.layers.length - 1]
 }
 
+const anchorFor = (l: Layer) => (l.type === 'photo' ? 'bottom-center' : l.type === 'medal' ? 'center' : null)
+/** 「只調這個人」打開時正在調的那個人 */
+export const soloPerson = computed(() => (state.solo ? currentPerson.value : undefined))
+
+/** 面板要顯示的框：「只調這個人」時是這個人實際的位置與大小，否則是共用版型的 */
+export function layerBox(l: Layer): Box {
+  const person = soloPerson.value, anchor = anchorFor(l)
+  const base = { x: l.x, y: l.y, width: l.width, height: l.height }
+  return person && anchor ? effectiveBox(base, state.overrides[person.id]?.[l.id], anchor) : base
+}
+
+/** 在面板改一個數字。「只調這個人」時只存成這個人的覆寫（一律等比）；其他圖層在這個模式下不能改 */
+export function setLayerBox(l: Layer, key: keyof Box, v: number) {
+  if (!soloPerson.value) { l[key] = v; return }
+  const anchor = anchorFor(l), cur = layerBox(l)
+  // 只是點進欄位又離開（送回畫面上四捨五入過的數字）不算調整
+  if (!anchor || r1(cur[key]) === r1(v)) return
+  const next = { ...cur, [key]: v }
+  if (key === 'width') next.height = (cur.height * v) / cur.width
+  if (key === 'height') next.width = (cur.width * v) / cur.height
+  setOverride(soloPerson.value.id, l.id, boxToOverride(l, next, anchor))
+}
+
 export type AlignHow = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom'
 const r1 = (n: number) => Math.round(n * 10) / 10
 
@@ -123,7 +146,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10
 export function alignLayer(l: Layer, how: AlignHow) {
   const W = state.template.width, H = state.template.height
   const person = currentPerson.value
-  const anchor = l.type === 'photo' ? 'bottom-center' : l.type === 'medal' ? 'center' : null
+  const anchor = anchorFor(l)
   const solo = state.solo && person && anchor
   const cur = solo ? effectiveBox(l, state.overrides[person!.id]?.[l.id], anchor!) : { x: l.x, y: l.y, width: l.width, height: l.height }
   const next = { ...cur }
