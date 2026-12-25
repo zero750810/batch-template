@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
 import { demoMedalZip } from '../core/demo-medals'
 import { normalizeMedalName, stemOf } from '../core/medalmatch'
-import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, state } from '../store'
+import { EmptyRosterError, addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, state } from '../store'
 import { usePackageIn } from '../usePackageIn'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
@@ -25,7 +25,7 @@ async function onRoster(files: File[]) {
     await importRosterFile(files[0])
     message.success(`已匯入 ${people.value.length} 人`)
   } catch (e) {
-    message.error('這個檔案讀不進來，請確認是 Excel（.xlsx）或 CSV 檔')
+    message.error(e instanceof EmptyRosterError ? '這份名單裡沒有任何人，原本的內容沒有變' : '這個檔案讀不進來，請確認是 Excel（.xlsx）或 CSV 檔')
     console.error(e)
   }
 }

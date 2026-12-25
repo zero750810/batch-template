@@ -8,6 +8,7 @@ import { matchPhotos, PHOTO_COLUMN, photosToReplace } from './core/photos'
 import type { Assets, ImageInfo } from './core/render'
 import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
 import * as storage from './core/storage'
+import { isSafeImageType, isUsableTemplate } from './core/templateCheck'
 import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template, TextLayer } from './core/types'
 
 export interface PhotoFileMeta { name: string; size: number; width: number; height: number; opaque: boolean }
@@ -194,6 +195,7 @@ export function duplicateLayer(id: string) {
 
 // ---------- 圖片素材與字型 ----------
 export async function addAssetFile(file: Blob, name: string): Promise<string> {
+  if (!isSafeImageType(file.type)) throw new Error('不收這種圖')
   const id = uid('a')
   const info = await decodeImage(file)
   runtime.assetBlobs.set(id, file)
@@ -319,8 +321,16 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
   })
 }
 
+export class EmptyRosterError extends Error {}
+
 export async function importRosterFile(file: File) {
-  await withBusy('正在讀取名單…', async () => applyRoster(await readRosterFile(file), file.name))
+  // 拖錯檔（PDF、照片）或名單沒有人時不換掉原本的名單，單人微調也才不會跟著不見
+  if (!/\.(xlsx|xls|csv|txt)$/i.test(file.name)) throw new Error('不是名單檔')
+  await withBusy('正在讀取名單…', async () => {
+    const r = await readRosterFile(file)
+    if (!r.rows.length) throw new EmptyRosterError()
+    applyRoster(r, file.name)
+  })
 }
 
 /** bad＝打不開、已略過的檔名；saved＝false 表示瀏覽器空間不夠，關掉分頁就會不見 */
@@ -440,10 +450,6 @@ export function editTemplate() {
   state.view = 'edit'
 }
 
-export function personOverrides(id: string): PersonOverrides | undefined {
-  return state.overrides[id]
-}
-
 export function setOverride(personId: string, layerId: string, ov: BoxOverride) {
   state.overrides[personId] = { ...(state.overrides[personId] ?? {}), [layerId]: ov }
 }
@@ -475,6 +481,7 @@ export async function templateFromFile(text: string) {
   let obj: any
   try { obj = JSON.parse(text) } catch { throw new Error('這個檔案不是模板檔') }
   if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
+  if (!isUsableTemplate(obj.template)) throw new Error('模板檔的內容壞了，沒有載入，你原本的模板沒有變')
   const t = obj.template
   // 先把新檔的圖片與字型全部解開、確認沒問題，才去動舊模板；中途壞掉就原樣保留舊的
   const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [], medals: Array.isArray(t.medals) ? t.medals : [] }

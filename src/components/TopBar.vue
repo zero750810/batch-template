@@ -161,7 +161,7 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
       </div>
       <template v-if="state.view === 'edit'">
       <button class="btn btn-sm btn-icon" :disabled="!people.length" title="上一位" @click="step(-1)"><Icon name="up" :size="14" style="transform: rotate(-90deg)" /></button>
-      <n-select class="!w-56" size="small" filterable :options="options" :value="currentPerson?.id" placeholder="尚未匯入名單" :disabled="!people.length" data-testid="person-select" @update:value="gotoPerson" />
+      <n-select class="!w-56" size="small" filterable :options="options" :value="currentPerson?.id" placeholder="尚未匯入名單" :disabled="!people.length" data-testid="person-select" :input-props="{ 'aria-label': '選一個人' }" @update:value="gotoPerson" />
       <button class="btn btn-sm btn-icon" :disabled="!people.length" title="下一位" @click="step(1)"><Icon name="down" :size="14" style="transform: rotate(-90deg)" /></button>
       <span class="text-[12px] text-muted tabular-nums" v-if="people.length">{{ idx + 1 }} / {{ people.length }}</span>
       <span class="mx-1 h-5 w-px bg-line" />
@@ -172,7 +172,7 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
       </template>
       <div v-if="state.view === 'edit'" class="ml-auto flex items-center gap-3">
         <label class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1" :class="state.solo ? 'bg-accent-soft' : ''" :title="'打開後，拖動照片、縮放獎牌區只會改變目前這個人'">
-          <n-switch size="small" :value="state.solo" :disabled="!currentPerson" data-testid="solo-switch" @update:value="(v: boolean) => (state.solo = v)" />
+          <n-switch size="small" :value="state.solo" :disabled="!currentPerson" data-testid="solo-switch" aria-label="只調這個人" @update:value="(v: boolean) => (state.solo = v)" />
           <span class="text-[13px] font-bold">只調這個人</span>
         </label>
         <button class="btn btn-sm" :class="issueCount ? 'btn-danger' : ''" data-testid="issues-btn" @click="state.tab = 'issues'">
