@@ -70,6 +70,7 @@ const tabs = [
 <template>
   <div class="flex h-full flex-col">
     <TopBar :home="home" :picking="picking" @export="showExport = true" />
+    <p v-if="state.saveFailed && !picking" role="alert" class="shrink-0 border-b border-line bg-[#ffe3d8] px-4 py-2 text-[13px] font-bold text-[#7a2410]" data-testid="save-failed">剛剛的變動沒有存到這台電腦（瀏覽器空間不夠或存不進去），現在關掉分頁會不見。請先用「匯出全部」或「下載模板檔」留一份。</p>
     <div v-if="picking" class="min-h-0 flex-1"><EventHome v-if="state.ready" /></div>
     <div v-else class="flex min-h-0 flex-1">
       <aside v-if="state.view === 'edit'" v-show="!home && !state.focus" :inert="!!state.busy" class="flex w-[300px] shrink-0 flex-col border-r border-line bg-panel">

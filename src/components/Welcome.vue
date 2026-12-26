@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { loadDemo } from '../core/demo'
 import { AI_PROMPT } from '../site'
-import { state, templateFromFile, withBusy } from '../store'
+import { state, templateFromFile, track, withBusy } from '../store'
 import { copyText, usePackageIn } from '../usePackageIn'
 import Icon from './Icon.vue'
 
@@ -44,8 +44,7 @@ async function onTemplateFile(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   try {
-    const text = await f.text()
-    await withBusy('正在載入模板檔…', () => templateFromFile(text))
+    await track(withBusy('正在載入模板檔…', async () => templateFromFile(await f.text())))
     message.success('已載入模板檔')
   } catch (err) {
     message.error((err as Error).message)

@@ -21,7 +21,7 @@ async function run(fn: () => Promise<void>) {
 function create() {
   if (!name.value.trim()) { hint.value = '請先打活動名稱。'; return }
   void run(async () => {
-    if (!(await createEvent(name.value, reuse.value && !!last.value))) hint.value = '已經有這一場了。要繼續做，請點下面那一場；要開新的，換個名稱。'
+    if (!(await createEvent(name.value, reuse.value && last.value ? last.value.id : null))) hint.value = '已經有這一場了。要繼續做，請點下面那一場；要開新的，換個名稱。'
   })
 }
 function enter(e: KeyboardEvent) {

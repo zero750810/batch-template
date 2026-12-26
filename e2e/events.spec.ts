@@ -25,6 +25,23 @@ const create = async (page: Page, name: string, reuse = false) => {
   await page.getByTestId('event-create').click()
 }
 const loaded = (page: Page) => page.waitForFunction(() => { const s = (window as any).__bt?.state; return !!s?.eventName && !s.busy })
+const dbKeys = (page: Page, db: string) => page.evaluate((db) => new Promise<string[]>((res) => {
+  const open = indexedDB.open(db)
+  open.onsuccess = () => { const r = open.result.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => { res(r.result.map(String).sort()); open.result.close() } }
+}), db)
+const OLD_KEYS = ['asset:a_old', 'meta', 'photo:001-舊人.png']
+/** 在同一瞬間選好檔案（程式開始處理），再做 after 裡的事：人手快不到這樣，但時間點固定 */
+const chooseThen = (page: Page, input: string, files: { name: string; bytes: number[] }[], after: 'switch' | 'sync' | 'nothing') =>
+  page.evaluate(({ input, files, after }) => {
+    const el = document.querySelector<HTMLInputElement>(`[data-testid="${input}"]`)!
+    const dt = new DataTransfer()
+    for (const f of files) dt.items.add(new File([new Uint8Array(f.bytes)], f.name, { type: 'image/png' }))
+    el.files = dt.files
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    const s = (window as any).__bt.state
+    if (after === 'switch') document.querySelector<HTMLButtonElement>('[data-testid="event-switch"]')!.click()
+    if (after === 'sync') s.template = JSON.parse(JSON.stringify(s.template)) // 別的分頁有變時，版型整個換新
+  }, { input, files, after })
 const openNamed = async (page: Page, name: string) => {
   await page.getByTestId('event-open').filter({ hasText: name }).click()
   await loaded(page)
@@ -61,16 +78,13 @@ test('開新活動、切換、重名、沿用版型、刪整場', async ({ page 
   await row.getByTestId('event-delete').click()
   await page.getByTestId('event-delete-confirm').click()
   await expect(page.getByTestId('event-row')).toHaveCount(1)
-  const keys = await page.evaluate(() => new Promise<string[]>((res) => {
-    const open = indexedDB.open('batch-template')
-    open.onsuccess = () => { const r = open.result.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result.map(String)) }
-  }))
+  const keys = [...await dbKeys(page, 'batch-template'), ...await dbKeys(page, 'batch-template-events')]
   expect(keys.filter((k) => k.startsWith('photo:') || k.includes(':photo:'))).toEqual([])
   expect(keys.filter((k) => k.endsWith('meta'))).toHaveLength(1)
 })
 
-test('舊版存著的內容變成第一場，原本的鍵原封不動', async ({ page }) => {
-  await page.goto('/favicon.svg') // 同一個網址，但先不讓程式跑起來
+/** 照分活動之前的版本存的樣子，直接寫進舊資料庫 */
+async function seedOld(page: Page) {
   const photo = [...face(200)], asset = [...face(90, 40, 40)]
   await page.evaluate(async ({ photo, asset }) => {
     const png = (a: number[]) => new Blob([new Uint8Array(a)], { type: 'image/png' })
@@ -93,6 +107,11 @@ test('舊版存著的內容變成第一場，原本的鍵原封不動', async ({
       }
     })
   }, { photo, asset })
+}
+
+test('舊版存著的內容變成第一場，原本的鍵原封不動', async ({ page }) => {
+  await page.goto('/favicon.svg') // 同一個網址，但先不讓程式跑起來
+  await seedOld(page)
   await page.goto('/')
   await expect(page.getByTestId('event-row')).toHaveCount(1)
   await expect(page.getByTestId('event-row')).toContainText('第一場活動')
@@ -204,4 +223,127 @@ test('讀不到獎項：當場選工作表和欄位', async ({ page }) => {
   await page.reload()
   await enterEvent(page)
   expect(await page.evaluate(() => (window as any).__bt.people.value[0].awards.map((a: any) => a.name))).toEqual(['金獎'])
+})
+
+test('清掉或放照片到一半就換場：做完才離開，不會動到別場', async ({ page }) => {
+  await page.goto('/favicon.svg')
+  await seedOld(page)
+  await page.goto('/')
+  await create(page, '乙場')
+  await loaded(page)
+  await put(page, [['編號', '姓名'], ['001', '舊人']], ['001-舊人.png'])
+  await page.getByTestId('view-edit').click()
+  await page.getByTestId('tab-data').click()
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('[data-testid="photos-remove-all"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-testid="event-switch"]')!.click()
+  })
+  await expect(page.getByTestId('event-home')).toBeVisible()
+  expect(await dbKeys(page, 'batch-template')).toEqual(OLD_KEYS)
+  await openNamed(page, '乙場')
+  expect(await page.evaluate(() => (window as any).__bt.state.photoFiles.length)).toBe(0)
+
+  await page.getByTestId('view-edit').click()
+  await page.getByTestId('tab-data').click()
+  const many = Array.from({ length: 8 }, (_, i) => ({ name: `新${i}.png`, bytes: [...face(i * 20, 600, 800)] }))
+  await chooseThen(page, 'photo-input', many, 'switch')
+  await expect(page.getByTestId('event-home')).toBeVisible({ timeout: 30_000 })
+  expect(await dbKeys(page, 'batch-template')).toEqual(OLD_KEYS)
+  await openNamed(page, '乙場')
+  expect(await page.evaluate(() => (window as any).__bt.state.photoFiles.length)).toBe(8)
+})
+
+test('放照片到一半，這場在另一個分頁被刪掉：停手，別場不受影響', async ({ context, page: a }) => {
+  await a.goto('/favicon.svg')
+  await seedOld(a)
+  await a.goto('/')
+  await create(a, '乙場')
+  await loaded(a)
+  await put(a, [['編號', '姓名'], ['001', '舊人']])
+  const b = await context.newPage()
+  await b.goto('/')
+  await a.getByTestId('view-edit').click()
+  await a.getByTestId('tab-data').click()
+  const many = Array.from({ length: 60 }, (_, i) => ({ name: i ? `新${i}.png` : '001-舊人.png', bytes: [...face(i * 4, 900, 1200)] }))
+  await chooseThen(a, 'photo-input', many, 'nothing')
+  const row = b.getByTestId('event-row').filter({ hasText: '乙場' })
+  await row.getByTestId('event-delete').click()
+  await b.getByTestId('event-delete-confirm').click()
+  await expect(a.getByTestId('event-notice')).toContainText('在另一個分頁刪掉了', { timeout: 60_000 })
+  await a.waitForTimeout(3000)
+  expect(await dbKeys(a, 'batch-template')).toEqual(OLD_KEYS)
+  expect(await dbKeys(a, 'batch-template-events')).toEqual(['events'])
+  await openNamed(a, '第一場活動')
+  expect(await a.evaluate(() => { const s = (window as any).__bt.state; return [s.photoFiles.length, s.photoFiles[0].width] })).toEqual([1, 60])
+})
+
+/** 舊版網頁的「重新開始」「放入整包」：清掉整個舊資料庫，再寫自己的內容 */
+const oldVersionWrites = (page: Page, name: string | null) => page.evaluate((name) => new Promise<void>((res) => {
+  const open = indexedDB.open('batch-template')
+  open.onupgradeneeded = () => open.result.createObjectStore('kv')
+  open.onsuccess = () => {
+    const t = open.result.transaction('kv', 'readwrite'), s = t.objectStore('kv')
+    s.clear()
+    if (name) s.put({ v: 1, template: { width: 400, height: 600, layers: [], assets: [], fonts: [] }, headers: ['編號', '姓名'], rawRows: [{ 編號: '001', 姓名: name }], awardRows: [], idColumn: '編號', nameColumn: '姓名', rosterName: 'a.xlsx', photoFiles: [], overrides: {}, currentPersonId: '001' }, 'meta')
+    t.oncomplete = () => { open.result.close(); res() }
+  }
+}), name)
+
+test('舊版網頁清掉整個舊資料庫，其他場還在；舊版後來做的內容也看得到', async ({ page }) => {
+  await openApp(page)
+  await put(page, [['編號', '姓名'], ['001', '王甲']], ['001-王甲.png'])
+  await oldVersionWrites(page, null)
+  await page.reload()
+  await expect(page.getByTestId('event-row')).toHaveCount(1)
+  await openNamed(page, '測試活動')
+  expect(await page.evaluate(() => (window as any).__bt.state.photoFiles.length)).toBe(1)
+  // 清單已經有了之後，舊版又做了東西
+  await oldVersionWrites(page, '舊版人')
+  await page.reload()
+  await expect(page.getByTestId('event-row')).toHaveCount(2)
+  await openNamed(page, '第一場活動')
+  expect(await names(page)).toEqual(['舊版人'])
+  // 在新版刪掉第一場之後，舊版又做了東西，照樣看得到
+  await page.getByTestId('event-switch').click()
+  const row = page.getByTestId('event-row').filter({ hasText: '第一場活動' })
+  await row.getByTestId('event-delete').click()
+  await page.getByTestId('event-delete-confirm').click()
+  await expect(page.getByTestId('event-row')).toHaveCount(1)
+  await oldVersionWrites(page, '又一個')
+  await page.reload()
+  await openNamed(page, '第一場活動')
+  expect(await names(page)).toEqual(['又一個'])
+})
+
+test('存不進去時不會默默離開', async ({ page }) => {
+  await openApp(page)
+  await put(page, [['編號', '姓名'], ['001', '王甲']])
+  await page.evaluate(() => {
+    const real = IDBObjectStore.prototype.put
+    ;(window as any).__full = true
+    IDBObjectStore.prototype.put = function (...args) {
+      if ((window as any).__full) throw new DOMException('full', 'QuotaExceededError')
+      return real.apply(this, args)
+    }
+    ;(window as any).__bt.state.rawRows[0]['姓名'] = '改過'
+  })
+  await expect(page.getByTestId('save-failed')).toBeVisible()
+  await page.getByTestId('event-switch').click()
+  await expect(page.getByText('剛剛的變動沒有存到').first()).toBeVisible()
+  await page.getByRole('button', { name: '留在這一場' }).click()
+  expect(await names(page)).toEqual(['改過'])
+  await page.evaluate(() => { (window as any).__full = false })
+  await page.getByTestId('event-switch').click()
+  await openNamed(page, '測試活動')
+  expect(await names(page)).toEqual(['改過'])
+  await expect(page.getByTestId('save-failed')).toHaveCount(0)
+})
+
+test('加圖片到一半版型整個換新：圖還是放得進那個框', async ({ page }) => {
+  await openApp(page)
+  await put(page, [['編號', '姓名'], ['001', '王甲']])
+  await page.getByTestId('view-edit').click()
+  await page.getByTestId('tab-layers').click()
+  await chooseThen(page, 'image-input', [{ name: '彩帶.png', bytes: [...face(120, 600, 800)] }], 'sync')
+  await expect.poll(() => page.evaluate(() => { const l = (window as any).__bt.state.template.layers.at(-1); return [l.name, !!l.assetId] })).toEqual(['彩帶', true])
 })

@@ -23,6 +23,8 @@ export const state = reactive({
   events: [] as storage.EventEntry[],
   /** 別的分頁把這場刪了之類，回到選活動畫面時要講的話 */
   notice: '',
+  /** 最近一次自動存檔沒成功 */
+  saveFailed: false,
   template: emptyTemplate(),
   headers: [] as string[],
   rawRows: [] as Record<string, string>[],
@@ -76,8 +78,29 @@ const runtime = {
 
 /** 這個分頁記得：每張照片載入的是哪一次放的 */
 const photoRevs = new Map<string, string | undefined>()
-const putBlob = (key: string, blob: Blob) => storage.putBlob(state.eventId ?? '', key, blob)
-const delBlob = (key: string) => storage.delBlob(state.eventId ?? '', key)
+
+/** 還沒做完、會動到內容的事。換一場活動前要等它們做完 */
+const pending = new Set<Promise<unknown>>()
+export function track<T>(job: Promise<T>): Promise<T> {
+  pending.add(job)
+  const done = () => void pending.delete(job)
+  job.then(done, done)
+  return job
+}
+/**
+ * 開始做事時記下是哪一場：圖和字型只會寫回這一場；
+ * 做到一半這場被關掉（例如別的分頁刪了它），gone() 會是 true，就要停手，不可以動到畫面上的別場。
+ */
+function here() {
+  const id = state.eventId, at = epoch
+  const gone = () => at !== epoch
+  return {
+    gone,
+    check: () => { if (gone()) throw new Error('這場活動已經關掉了') },
+    putBlob: async (key: string, blob: Blob) => { if (id !== null) await storage.putBlob(id, key, blob) },
+    delBlobs: async (keys: string[]) => { if (id !== null) await storage.delBlobs(id, keys) },
+  }
+}
 
 const built = computed(() => buildPeople(state.rawRows, state.awardRows, state.idColumn, state.nameColumn))
 export const people = computed<Person[]>(() => built.value.people)
@@ -235,13 +258,18 @@ export function duplicateLayer(id: string) {
 }
 
 // ---------- 圖片素材與字型 ----------
-export async function addAssetFile(file: Blob, name: string): Promise<string> {
+export function addAssetFile(file: Blob, name: string): Promise<string> {
+  return track(storeAsset(here(), file, name))
+}
+async function storeAsset(at: ReturnType<typeof here>, file: Blob, name: string): Promise<string> {
   const id = uid('a')
   const info = await decodeImage(file)
+  at.check()
   runtime.assetBlobs.set(id, file)
   runtime.assetImages.set(id, info)
   state.template.assets.push({ id, name, mime: file.type || 'image/png' })
-  await putBlob(`asset:${id}`, file)
+  await at.putBlob(`asset:${id}`, file)
+  at.check()
   state.imageVersion++
   return id
 }
@@ -250,19 +278,21 @@ export async function addAssetFile(file: Blob, name: string): Promise<string> {
 /** 放進一批獎牌圖；同檔名會取代舊的。回傳實際放入的張數 */
 export async function addMedalFiles(files: File[]): Promise<number> {
   const imgs = files.filter((f) => /^image\/(png|webp|jpeg)$/.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
-  return withBusy('正在放入獎牌圖…', async () => {
+  const at = here()
+  return track(withBusy('正在放入獎牌圖…', async () => {
     let n = 0
     for (const f of imgs) {
+      if (at.gone()) break
       try {
         const old = state.template.medals.find((m) => m.file === f.name)
         if (old) await removeMedal(f.name)
-        const id = await addAssetFile(f, f.name)
+        const id = await storeAsset(at, f, f.name)
         state.template.medals.push({ id, file: f.name })
         n++
       } catch (e) { console.warn('獎牌圖讀不進來', f.name, e) }
     }
     return n
-  })
+  }))
 }
 
 export function removeMedal(file: string): Promise<void> {
@@ -274,7 +304,7 @@ export function removeMedal(file: string): Promise<void> {
   if (j >= 0) state.template.assets.splice(j, 1)
   runtime.assetBlobs.delete(id); runtime.assetImages.delete(id)
   state.imageVersion++
-  return delBlob(`asset:${id}`) // 畫面上的狀態先同步清掉，儲存空間稍後跟上
+  return track(here().delBlobs([`asset:${id}`])) // 畫面上的狀態先同步清掉，儲存空間稍後跟上
 }
 
 export async function removeAllMedals() {
@@ -282,10 +312,17 @@ export async function removeAllMedals() {
 }
 
 /** 把圖片放進選中的圖片圖層（或獎牌底圖），回傳 asset id */
-export async function setLayerImage(layerId: string, file: File) {
-  const l = state.template.layers.find((x) => x.id === layerId)
-  if (!l || l.type !== 'image') return
+/** 存圖要時間，這中間別的分頁可能讓版型整個換新，所以圖層一律用 id 重新找 */
+const imageLayer = (id: string) => state.template.layers.find((x): x is Layer & { type: 'image' } => x.id === id && x.type === 'image')
+
+export function setLayerImage(layerId: string, file: File) {
+  return track(putLayerImage(layerId, file))
+}
+async function putLayerImage(layerId: string, file: File) {
+  if (!imageLayer(layerId)) return
   const id = await addAssetFile(file, file.name)
+  const l = imageLayer(layerId)
+  if (!l) return
   const info = runtime.assetImages.get(id)!
   const wasEmpty = !l.assetId
   l.assetId = id
@@ -300,9 +337,14 @@ export async function setLayerImage(layerId: string, file: File) {
   }
 }
 
-export async function addImageLayerFromFile(file: File) {
-  const l = addLayer('image') as Layer & { type: 'image' }
+export function addImageLayerFromFile(file: File) {
+  return track(newImageLayer(file))
+}
+async function newImageLayer(file: File) {
+  const layerId = addLayer('image').id
   const id = await addAssetFile(file, file.name)
+  const l = imageLayer(layerId)
+  if (!l) return
   const info = runtime.assetImages.get(id)!
   l.assetId = id
   l.name = file.name.replace(/\.[^.]+$/, '')
@@ -320,24 +362,30 @@ export async function addImageLayerFromFile(file: File) {
   return l
 }
 
-export async function addFont(file: File): Promise<FontMeta> {
+export function addFont(file: File): Promise<FontMeta> {
+  return track(storeFont(here(), file))
+}
+async function storeFont(at: ReturnType<typeof here>, file: File): Promise<FontMeta> {
   const family = `上傳字型-${uid('f').slice(2)}`
   const buf = await file.arrayBuffer()
   const face = new FontFace(family, buf)
   await face.load()
+  at.check()
   document.fonts.add(face)
   const meta: FontMeta = { family, name: file.name, mime: file.type || 'font/ttf' }
   const blob = new Blob([buf], { type: meta.mime })
   runtime.fontBlobs.set(family, blob)
   state.template.fonts.push(meta)
-  await putBlob(`font:${family}`, blob)
+  await at.putBlob(`font:${family}`, blob)
+  at.check()
   state.imageVersion++
   return meta
 }
 
-async function registerFont(meta: FontMeta, blob: Blob) {
+async function registerFont(meta: FontMeta, blob: Blob, stale: () => boolean) {
   const face = new FontFace(meta.family, await blob.arrayBuffer())
   await face.load()
+  if (stale()) return
   document.fonts.add(face)
   runtime.fontBlobs.set(meta.family, blob)
 }
@@ -386,7 +434,11 @@ export function confirmPhoto(personId: string) {
 }
 
 export async function importRosterFile(file: File) {
-  await withBusy('正在讀取名單…', async () => applyRoster(await readRosterFile(file), file.name))
+  const at = here()
+  await track(withBusy('正在讀取名單…', async () => {
+    const r = await readRosterFile(file)
+    if (!at.gone()) applyRoster(r, file.name)
+  }))
 }
 
 /** bad＝打不開、已略過的檔名；saved＝false 表示瀏覽器空間不夠，關掉分頁就會不見 */
@@ -394,25 +446,28 @@ export async function importRosterFile(file: File) {
 export interface PhotosAdded { count: number; bad: string[]; saved: boolean; same: { names: string[]; total: number } }
 
 export async function addPhotoFiles(files: File[]): Promise<PhotosAdded> {
-  return withBusy(`正在處理 ${files.length} 張照片…`, async () => {
+  const at = here()
+  return track(withBusy(`正在處理 ${files.length} 張照片…`, async () => {
     const before = { ...photoMatch.value.byPerson }
-    const r = await storePhotos(files)
+    const r = await storePhotos(at, files)
+    if (at.gone()) return { count: 0, bad: r.bad, saved: r.saved, same: r.same }
     const moves = photosToReplace(people.value, r.names, before)
     const old = moves.map((x) => before[x.personId])
     for (const x of moves) pointPhoto(x.personId, x.file)
     const saved = await dropReplaced(old)
     state.imageVersion++
     return { count: r.names.length, bad: r.bad, saved: r.saved && saved, same: r.same }
-  })
+  }))
 }
 
-async function storePhotos(files: File[]) {
+async function storePhotos(at: ReturnType<typeof here>, files: File[]) {
   const seen = new Map<string, number>(), bad: string[] = []
   let saved = true
   for (const f of files) {
     if (!/^image\//.test(f.type) && !/\.(png|webp|jpe?g)$/i.test(f.name)) continue
     let info: ImageInfo
     try { info = await decodeImage(f) } catch { bad.push(f.name); continue }
+    if (at.gone()) break
     const meta: PhotoFileMeta = { name: f.name, rev: uid('p'), size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) }
     runtime.photoBlobs.set(f.name, f)
     runtime.photoImages.set(f.name, info)
@@ -421,7 +476,7 @@ async function storePhotos(files: File[]) {
     if (i >= 0) state.photoFiles[i] = meta
     else state.photoFiles.push(meta)
     seen.set(f.name, (seen.get(f.name) ?? 0) + 1)
-    try { await putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
+    try { await at.putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
   }
   const dup = [...seen].filter(([, n]) => n > 1)
   return { names: [...seen.keys()], bad, saved, same: { names: dup.map(([n]) => n), total: dup.reduce((sum, [, n]) => sum + n, 0) } }
@@ -449,7 +504,10 @@ async function dropReplaced(old: (string | undefined)[]): Promise<boolean> {
 }
 
 /** 直接替某個人選一張照片，檔名不用對得上，也不會動到其他人。照片打不開會丟錯 */
-export async function assignPhoto(personId: string, file: File): Promise<{ saved: boolean }> {
+export function assignPhoto(personId: string, file: File): Promise<{ saved: boolean }> {
+  return track(givePhotoTo(here(), personId, file))
+}
+async function givePhotoTo(at: ReturnType<typeof here>, personId: string, file: File): Promise<{ saved: boolean }> {
   const p = people.value.find((x) => x.id === personId)
   if (!p) return { saved: true }
   const old = photoMatch.value.byPerson[personId]
@@ -459,7 +517,8 @@ export async function assignPhoto(personId: string, file: File): Promise<{ saved
   const stems = new Set(state.photoFiles.map((f) => stemOf(f.name).toLowerCase()))
   let stem = base
   for (let i = 2; stems.has(stem.toLowerCase()); i++) stem = `${base}(${i})`
-  const r = await storePhotos([new File([file], stem + ext, { type: file.type })])
+  const r = await storePhotos(at, [new File([file], stem + ext, { type: file.type })])
+  if (at.gone()) return { saved: true }
   if (r.bad.length) throw new Error('照片打不開')
   pointPhoto(personId, stem + ext)
   const saved = await dropReplaced([old])
@@ -467,22 +526,15 @@ export async function assignPhoto(personId: string, file: File): Promise<{ saved
   return { saved: r.saved && saved }
 }
 
-export async function removePhoto(name: string) {
-  runtime.photoBlobs.delete(name)
-  runtime.photoImages.delete(name)
-  state.photoFiles = state.photoFiles.filter((f) => f.name !== name)
+function dropPhotos(names: string[]): Promise<void> {
+  if (!names.length) return Promise.resolve()
+  for (const n of names) { runtime.photoBlobs.delete(n); runtime.photoImages.delete(n) }
+  state.photoFiles = state.photoFiles.filter((f) => !names.includes(f.name))
   state.imageVersion++
-  await delBlob(`photo:${name}`)
+  return track(here().delBlobs(names.map((n) => `photo:${n}`))) // 一筆交易刪完
 }
-
-export async function removeAllPhotos() {
-  const names = state.photoFiles.map((f) => f.name)
-  runtime.photoBlobs.clear()
-  runtime.photoImages.clear()
-  state.photoFiles = []
-  state.imageVersion++
-  for (const n of names) await delBlob(`photo:${n}`)
-}
+export const removePhoto = (name: string) => dropPhotos([name])
+export const removeAllPhotos = () => dropPhotos(state.photoFiles.map((f) => f.name))
 
 // ---------- 換人與單人微調 ----------
 export function gotoPerson(id: string) {
@@ -534,7 +586,10 @@ export const hasOverride = (personId: string) => !!state.overrides[personId] && 
 // ---------- 模板檔 ----------
 const FILE_APP = 'batch-template'
 
-export async function templateToFile(): Promise<string> {
+export function templateToFile(): Promise<string> {
+  return track(buildTemplateFile())
+}
+async function buildTemplateFile(): Promise<string> {
   const assetsOut = []
   for (const a of state.template.assets) {
     const blob = runtime.assetBlobs.get(a.id)
@@ -548,7 +603,10 @@ export async function templateToFile(): Promise<string> {
   return JSON.stringify({ app: FILE_APP, version: 1, template: { ...JSON.parse(JSON.stringify(state.template)), assets: assetsOut, fonts: fontsOut } })
 }
 
-export async function templateFromFile(text: string) {
+export function templateFromFile(text: string): Promise<void> {
+  return track(loadTemplate(here(), text))
+}
+async function loadTemplate(at: ReturnType<typeof here>, text: string) {
   let obj: any
   try { obj = JSON.parse(text) } catch { throw new Error('這個檔案不是模板檔') }
   if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
@@ -573,16 +631,20 @@ export async function templateFromFile(text: string) {
   } catch {
     throw new Error('模板檔裡有圖片或字型壞掉了，沒有載入，你原本的模板沒有變')
   }
-  await clearTemplateBlobs()
+  at.check()
+  await clearTemplateBlobs(at)
+  at.check()
   for (const a of newAssets) {
     runtime.assetBlobs.set(a.id, a.blob)
     runtime.assetImages.set(a.id, a.info)
-    await putBlob(`asset:${a.id}`, a.blob)
+    await at.putBlob(`asset:${a.id}`, a.blob)
+    at.check()
   }
   for (const f of newFonts) {
     document.fonts.add(f.face)
     runtime.fontBlobs.set(f.meta.family, f.blob)
-    await putBlob(`font:${f.meta.family}`, f.blob)
+    await at.putBlob(`font:${f.meta.family}`, f.blob)
+    at.check()
   }
   state.selectedLayerId = ''
   state.overrides = {}
@@ -590,9 +652,9 @@ export async function templateFromFile(text: string) {
   state.imageVersion++
 }
 
-async function clearTemplateBlobs() {
-  for (const a of state.template.assets) await delBlob(`asset:${a.id}`)
-  for (const f of state.template.fonts) await delBlob(`font:${f.family}`)
+async function clearTemplateBlobs(at: ReturnType<typeof here>) {
+  await at.delBlobs([...state.template.assets.map((a) => `asset:${a.id}`), ...state.template.fonts.map((f) => `font:${f.family}`)])
+  at.check()
   runtime.assetBlobs.clear()
   runtime.assetImages.clear()
 }
@@ -651,32 +713,51 @@ export function save(): Promise<void> {
   return inOrder(async () => {
     const id = state.eventId, at = epoch
     if (id === null || !base) return
-    let gone = false, shared = false
-    let next: Meta | null = null
-    await storage.transact(async (s) => {
-      const index = await storage.readIndex(s)
-      const stored = await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`)
-      if (at !== epoch || !base) return
-      const entry = index.find((e) => e.id === id)
-      if (!entry) { gone = true; return }
-      const mine = snapshot()
-      const theirs = stored ? fill(stored) : base
-      const merged = mergeMeta(base, mine, theirs)
-      shared = !same(content(merged), content(theirs))
-      if (shared || !same(merged, theirs)) {
-        s.put(merged, `${storage.prefixOf(id)}meta`)
-        entry.count = merged.rawRows.length
-        storage.writeIndex(s, index)
-      }
-      apply(merged, mine)
-      state.eventName = entry.name
-      next = { ...merged, currentPersonId: state.currentPersonId, view: mine.view }
-    })
-    if (at !== epoch) return
-    if (gone) return void leave('這場活動已經在另一個分頁刪掉了。')
-    if (next) base = next
-    if (shared) announce()
-    await hydrate(at)
+    try { await writeAndSync(id, at) } catch (e) {
+      if (at === epoch) state.saveFailed = true
+      throw e
+    }
+    if (at === epoch) state.saveFailed = false
+  })
+}
+
+async function writeAndSync(id: string, at: number) {
+  let gone = false, shared = false, wrote = false
+  let next: Meta | null = null
+  await storage.transact(id, async (s) => {
+    const there = await storage.exists(s, id)
+    const stored = await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`)
+    if (at !== epoch || !base) return
+    if (!there) { gone = true; return }
+    const mine = snapshot()
+    const theirs = stored ? fill(stored) : base
+    const merged = mergeMeta(base, mine, theirs)
+    shared = !same(content(merged), content(theirs))
+    if (shared || !same(merged, theirs)) {
+      s.put(merged, `${storage.prefixOf(id)}meta`)
+      wrote = true
+    }
+    apply(merged, mine)
+    next = { ...merged, currentPersonId: state.currentPersonId, view: mine.view }
+  })
+  if (at !== epoch) return
+  if (gone) return void leave('這場活動已經在另一個分頁刪掉了。')
+  if (next) base = next
+  const count = wrote && next ? (next as Meta).rawRows.length : undefined
+  const name = await touchEntry(id, (e) => { if (count === undefined || e.count === count) return false; e.count = count; return true })
+  if (at !== epoch) return
+  if (name !== undefined) state.eventName = name
+  if (shared) announce()
+  await hydrate(at)
+}
+
+/** 改清單裡這一場的資料（change 回傳 true 才寫），回傳它的名字 */
+function touchEntry(id: string, change: (e: storage.EventEntry) => boolean): Promise<string | undefined> {
+  return storage.transactIndex(async (s) => {
+    const index = await storage.readIndex(s)
+    const entry = index.find((e) => e.id === id)
+    if (entry && change(entry)) storage.writeIndex(s, index)
+    return entry?.name
   })
 }
 
@@ -684,36 +765,33 @@ export function save(): Promise<void> {
 async function hydrate(at: number) {
   const id = state.eventId ?? ''
   let loaded = false
+  const stale = () => at !== epoch
   const load = async (key: string, use: (b: Blob) => Promise<void>) => {
     try {
       const b = await storage.getBlob(id, key)
-      if (b && at === epoch) { await use(b); loaded = true }
+      if (b && !stale()) { await use(b); loaded = true }
     } catch (e) { console.warn('讀不進來', key, e) }
   }
   for (const a of state.template.assets) {
     if (runtime.assetImages.has(a.id)) continue
-    await load(`asset:${a.id}`, async (b) => { const info = await decodeImage(b); runtime.assetBlobs.set(a.id, b); runtime.assetImages.set(a.id, info) })
+    await load(`asset:${a.id}`, async (b) => { const info = await decodeImage(b); if (stale()) return; runtime.assetBlobs.set(a.id, b); runtime.assetImages.set(a.id, info) })
   }
   for (const f of state.template.fonts) {
-    if (!runtime.fontBlobs.has(f.family)) await load(`font:${f.family}`, (b) => registerFont(f, b))
+    if (!runtime.fontBlobs.has(f.family)) await load(`font:${f.family}`, (b) => registerFont(f, b, stale))
   }
   for (const p of state.photoFiles) {
     if (runtime.photoImages.has(p.name) && photoRevs.get(p.name) === p.rev) continue
-    await load(`photo:${p.name}`, async (b) => { const info = await decodeImage(b); runtime.photoBlobs.set(p.name, b); runtime.photoImages.set(p.name, info); photoRevs.set(p.name, p.rev) })
+    await load(`photo:${p.name}`, async (b) => { const info = await decodeImage(b); if (stale()) return; runtime.photoBlobs.set(p.name, b); runtime.photoImages.set(p.name, info); photoRevs.set(p.name, p.rev) })
   }
   if (loaded && at === epoch) state.imageVersion++
 }
 
 /** 打開一場活動：全部讀好才放到畫面上 */
 async function restore(id: string, at: number): Promise<boolean> {
-  const stored = await storage.transact(async (s) => {
-    const index = await storage.readIndex(s)
-    const entry = index.find((e) => e.id === id)
-    if (!entry) return null
-    entry.openedAt = Date.now()
-    storage.writeIndex(s, index)
-    return { name: entry.name, meta: await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`) }
-  })
+  const name = await touchEntry(id, (e) => { e.openedAt = Date.now(); return true })
+  if (name === undefined || at !== epoch) return false
+  const stored = await storage.transact(id, async (s) =>
+    (await storage.exists(s, id)) ? { name, meta: await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`) } : null)
   if (!stored || at !== epoch) return false
   const meta = stored.meta ? fill(stored.meta) : emptyMeta()
   state.eventId = id
@@ -752,6 +830,7 @@ function close() {
   state.eventId = null
   state.eventName = ''
   state.busy = ''
+  state.saveFailed = false
 }
 
 export async function refreshEvents() {
@@ -776,34 +855,50 @@ export async function openEvent(id: string) {
   if (!ok) await leave('這場活動打不開。')
 }
 
-/** 回到「這次是哪一場活動」，先把還沒存的存好 */
-export async function leaveEvent() {
+/**
+ * 回到「這次是哪一場活動」：先等手上的事做完、把還沒存的存好。
+ * 存不進去就留在原地、回傳 false，讓人決定；force＝還是要離開。
+ */
+export async function leaveEvent(force = false): Promise<boolean> {
+  const at = epoch
+  while (pending.size) {
+    state.busy ||= '正在存檔…'
+    await Promise.allSettled([...pending])
+  }
+  if (at !== epoch) return true // 等的時候已經離開了
+  state.busy = '正在存檔…'
   clearTimeout(saveTimer)
-  try { await save() } catch (e) { console.warn('瀏覽器存不下', e); state.notice = '瀏覽器空間不夠，剛剛最後的變動可能沒有存到。' }
-  await leave(state.notice)
+  try { await save() } catch (e) {
+    console.warn('瀏覽器存不下', e)
+    if (!force) { state.busy = ''; return false }
+  }
+  if (at === epoch) await leave(state.notice)
+  return true
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-/** 開新活動。reuse＝沿用最近一場的版型（名單和照片不帶）。名稱重複回傳 false */
-export async function createEvent(name: string, reuse: boolean): Promise<boolean> {
+/** 開新活動。reuseFrom＝沿用哪一場的版型（名單和照片不帶），null＝不沿用。名稱重複回傳 false */
+export async function createEvent(name: string, reuseFrom: string | null): Promise<boolean> {
   const id = uid('ev')
-  const made = await storage.transact(async (s) => {
+  let template = emptyTemplate()
+  const blobs: [string, Blob][] = []
+  if (reuseFrom !== null) {
+    await storage.transact(reuseFrom, async (s) => {
+      const from = storage.prefixOf(reuseFrom)
+      const meta = await storage.read<Meta>(s, `${from}meta`)
+      if (!meta) return
+      template = fill(meta).template
+      for (const key of [...template.assets.map((a) => `asset:${a.id}`), ...template.fonts.map((f) => `font:${f.family}`)]) {
+        const blob = await storage.read<Blob>(s, from + key)
+        if (blob) blobs.push([key, blob])
+      }
+    })
+  }
+  const made = await storage.transactIndex(async (s) => {
     const index = await storage.readIndex(s)
     if (index.some((e) => sameName(e.name, name))) return false
-    const last = reuse ? [...index].sort((a, b) => b.openedAt - a.openedAt)[0] : undefined
-    let template = emptyTemplate()
-    if (last) {
-      const from = storage.prefixOf(last.id), to = storage.prefixOf(id)
-      const meta = await storage.read<Meta>(s, `${from}meta`)
-      if (meta) {
-        template = fill(meta).template
-        for (const key of [...template.assets.map((a) => `asset:${a.id}`), ...template.fonts.map((f) => `font:${f.family}`)]) {
-          const blob = await storage.read<Blob>(s, from + key)
-          if (blob) s.put(blob, to + key)
-        }
-      }
-    }
+    for (const [key, blob] of blobs) s.put(blob, storage.prefixOf(id) + key)
     s.put(emptyMeta(template), `${storage.prefixOf(id)}meta`)
     const now = Date.now()
     storage.writeIndex(s, [...index, { id, name: name.trim(), createdAt: now, openedAt: now, count: 0 }])
@@ -817,11 +912,7 @@ export async function createEvent(name: string, reuse: boolean): Promise<boolean
 
 /** 整場刪掉：名單、照片、版型都不留 */
 export async function deleteEvent(id: string) {
-  await storage.transact(async (s) => {
-    const index = await storage.readIndex(s)
-    await storage.deleteEventKeys(s, id)
-    storage.writeIndex(s, index.filter((e) => e.id !== id))
-  })
+  await storage.removeEvent(id)
   announce()
   await refreshEvents()
 }
@@ -855,20 +946,21 @@ export async function clearEvent() {
 
 /** 整場內容換掉。清舊的和寫新的是同一筆交易，中途關掉分頁也只會是全舊或全新 */
 function replaceContent(id: string, build: () => [string, unknown][]): Promise<void> {
+  const at = epoch
   return inOrder(async () => {
-    const at = epoch
+    if (at !== epoch) return // 輪到它的時候已經換場了
     const blobs = build()
     const meta = snapshot()
-    await storage.transact(async (s) => {
-      const index = await storage.readIndex(s)
-      const entry = index.find((e) => e.id === id)
-      if (!entry) return
+    let done = false
+    await storage.transact(id, async (s) => {
+      if (!(await storage.exists(s, id))) return
       await storage.deleteEventKeys(s, id)
       for (const [k, v] of blobs) s.put(v, storage.prefixOf(id) + k)
       s.put(meta, `${storage.prefixOf(id)}meta`)
-      entry.count = meta.rawRows.length
-      storage.writeIndex(s, index)
+      done = true
     })
+    if (!done) return
+    await touchEntry(id, (e) => { e.count = meta.rawRows.length; return true })
     if (at === epoch) base = meta
     announce()
   })
@@ -919,7 +1011,10 @@ export function exportSnapshot() {
  * 把整套資料放進來（示範、AI 的整包共用的單一入口）。
  * 先把圖全部解開，確定可以用才換掉舊的；解不開的圖略過，檔名放進回傳的 bad。
  */
-export async function loadProject(p: {
+export function loadProject(p: Parameters<typeof fillProject>[0]) {
+  return track(fillProject(p))
+}
+async function fillProject(p: {
   template: Template
   assetBlobs: Record<string, Blob>
   roster: ParsedRoster
@@ -982,7 +1077,7 @@ export async function loadProject(p: {
     console.warn('瀏覽器存不下', e)
     saved = false
     // 舊的已經從畫面上換掉，別留下新舊混在一起的存檔
-    await replaceContent(id, () => []).catch(() => {})
+    if (at === epoch) await replaceContent(id, () => []).catch(() => {})
   }
   return { bad, saved }
 }

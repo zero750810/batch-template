@@ -7,7 +7,7 @@ import { makeDemoMedalFiles } from './demo-medals'
 import { demoSheets } from './demo-roster'
 import { parseSheets } from './roster'
 import type { Layer, Paint, Template, TextLayer } from './types'
-import { loadProject, withBusy } from '../store'
+import { loadProject, state, track, withBusy } from '../store'
 
 const W = 1440
 const H = 2160
@@ -241,11 +241,12 @@ const goldPaint = (from: string, to: string, angle = 90): Paint => ({ kind: 'gra
 export interface DemoOptions { count?: number }
 
 export function loadDemo(opts: DemoOptions = {}) {
-  return withBusy('正在準備示範…', () => loadDemoInner(opts))
+  return track(withBusy('正在準備示範…', () => loadDemoInner(opts)))
 }
 
 async function loadDemoInner(opts: DemoOptions) {
   const count = opts.count ?? 12
+  const eventId = state.eventId
   await Promise.all([
     document.fonts.load('900 80px "Noto Sans TC"', '2026年度頒獎典禮示範公司台北高雄晨光事業部'),
     document.fonts.load('700 80px "Noto Sans TC"', '示範'),
@@ -300,5 +301,6 @@ async function loadDemoInner(opts: DemoOptions) {
   const roster = parseSheets(demoSheets(count))
   const photos = roster.rows.map((r, i) => new File([sil[i % sil.length]], `${r['編號']}-${r['姓名']}.png`, { type: 'image/png' }))
   const medals = await makeDemoMedalFiles()
+  if (state.eventId !== eventId) return // 畫示範圖的時候換場了
   await loadProject({ template, assetBlobs, roster, rosterName: '示範名單', photos, medals })
 }

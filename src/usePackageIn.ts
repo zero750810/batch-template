@@ -1,7 +1,7 @@
 import { useDialog, useMessage } from 'naive-ui'
 import { isImageName, isZip, openPackage, PackageError, packageRoot, readZipFiles, type FileMap } from './core/packageZip'
 import { guideUrl } from './site'
-import { addPhotoFiles, assignPhoto, currentPerson, loadProject, people, photoMatch, state, withBusy, type PhotosAdded } from './store'
+import { addPhotoFiles, assignPhoto, currentPerson, loadProject, people, photoMatch, state, track, withBusy, type PhotosAdded } from './store'
 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true } catch { return false }
@@ -30,13 +30,16 @@ export function usePackageIn() {
     // 問「要換嗎」的時候這場被別的分頁刪了，就不要放進別的地方
     if (eventId === null || eventId !== state.eventId) return
     try {
-      const { bad, saved } = await withBusy('正在打開整包…', async () => {
+      const done = await track(withBusy('正在打開整包…', async () => {
         const p = await openPackage(files)
+        if (eventId !== state.eventId) return null
         const r = await loadProject(p)
         state.packageProblems = [...p.problems, ...r.bad.map((n) => `「${n}」這張圖壞了，打不開`)]
         state.view = 'wall'
         return r
-      })
+      }))
+      if (!done) return
+      const { bad, saved } = done
       if (!saved) warnSpace()
       else if (!bad.length) message.success(`已放入 ${people.value.length} 人`)
     } catch (e) { fail(e) }
@@ -62,7 +65,9 @@ export function usePackageIn() {
     try {
       const list = [...files.values()]
       if (list.length === 1 && isZip(list[0])) {
-        const inside = await withBusy('正在打開整包…', () => readZipFiles(list[0]))
+        const eventId = state.eventId
+        const inside = await track(withBusy('正在打開整包…', () => readZipFiles(list[0])))
+        if (eventId !== state.eventId) return
         return confirmLoad(inside)
       }
       if (packageRoot(files.keys()) !== null) return confirmLoad(files)

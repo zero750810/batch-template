@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { NDropdown, NSelect, NSwitch, useDialog, useMessage } from 'naive-ui'
 import { issueCount, issuesState } from '../issuesStore'
 import { usePackageIn } from '../usePackageIn'
-import { editTemplate, resetOverrides, showWall, withBusy, clearEvent, leaveEvent, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
+import { editTemplate, resetOverrides, showWall, withBusy, clearEvent, leaveEvent, track, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
 import Icon from './Icon.vue'
 
 defineProps<{ home: boolean; picking: boolean }>()
@@ -19,6 +19,16 @@ function onPhoto(e: Event) {
   const f = el.files?.[0]
   el.value = ''
   if (currentPerson.value) void givePhoto(currentPerson.value.id, f)
+}
+async function switchEvent() {
+  if (await leaveEvent()) return
+  dialog.warning({
+    title: '剛剛的變動沒有存到',
+    content: '瀏覽器空間不夠，或是存不進去。現在離開，沒存到的部分會不見。可以先留在這一場，用「匯出全部」或「下載模板檔」留一份。',
+    positiveText: '仍要離開',
+    negativeText: '留在這一場',
+    onPositiveClick: () => { void leaveEvent(true) },
+  })
 }
 const hasPhotoLayer = computed(() => state.template.layers.some((l) => l.type === 'photo'))
 function onPack(e: Event) {
@@ -82,8 +92,7 @@ async function onTemplateFile(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   try {
-    const text = await f.text()
-    await withBusy('正在載入模板檔…', () => templateFromFile(text))
+    await track(withBusy('正在載入模板檔…', async () => templateFromFile(await f.text())))
     message.success('已載入模板檔')
   } catch (err) {
     message.error((err as Error).message)
@@ -119,7 +128,7 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
       <div v-if="!picking" class="-ml-3 flex min-w-0 items-center gap-2">
         <span aria-hidden="true" class="text-white/40">/</span>
         <span class="max-w-52 min-w-[5em] truncate text-[14px] font-bold text-gold" :title="state.eventName" data-testid="event-current">{{ state.eventName }}</span>
-        <button class="btn btn-sm btn-dark shrink-0" data-testid="event-switch" @click="leaveEvent">換一場活動</button>
+        <button class="btn btn-sm btn-dark shrink-0" data-testid="event-switch" @click="switchEvent">換一場活動</button>
       </div>
       <nav v-if="!home && !picking" class="flex items-center gap-1" aria-label="步驟">
         <template v-for="(s, i) in steps" :key="s.n">
