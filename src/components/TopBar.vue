@@ -118,17 +118,17 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
       </div>
       <div v-if="!picking" class="-ml-3 flex min-w-0 items-center gap-2">
         <span aria-hidden="true" class="text-white/40">/</span>
-        <span class="max-w-52 min-w-0 truncate text-[14px] font-bold text-gold" :title="state.eventName" data-testid="event-current">{{ state.eventName }}</span>
+        <span class="max-w-52 min-w-[5em] truncate text-[14px] font-bold text-gold" :title="state.eventName" data-testid="event-current">{{ state.eventName }}</span>
         <button class="btn btn-sm btn-dark shrink-0" data-testid="event-switch" @click="leaveEvent">換一場活動</button>
       </div>
       <nav v-if="!home && !picking" class="flex items-center gap-1" aria-label="步驟">
         <template v-for="(s, i) in steps" :key="s.n">
-          <button class="flex items-center gap-2 rounded-md px-2.5 py-1 text-[13px] transition hover:bg-white/10" :class="activeStep === s.tab ? 'bg-white/10' : ''" :data-testid="`step-${s.n}`" @click="gotoStep(s.tab)">
+          <button class="flex items-center gap-2 rounded-md px-2.5 py-1 text-[13px] transition hover:bg-white/10" :class="activeStep === s.tab ? 'bg-white/10' : ''" :data-testid="`step-${s.n}`" :title="s.label" :aria-label="s.label" @click="gotoStep(s.tab)">
             <span class="grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold" :class="s.done ? 'bg-gold text-[#2a1d08]' : 'border border-white/30 text-white/70'">
               <Icon v-if="s.done" name="check" :size="12" />
               <template v-else>{{ s.n }}</template>
             </span>
-            <span :class="s.done ? 'text-white' : 'text-white/70'">{{ s.label }}</span>
+            <span class="hidden whitespace-nowrap min-[1200px]:inline" :class="s.done ? 'text-white' : 'text-white/70'">{{ s.label }}</span>
           </button>
           <span v-if="i < steps.length - 1" class="h-px w-5 bg-white/20" />
         </template>
