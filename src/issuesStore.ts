@@ -39,6 +39,7 @@ async function run() {
     match: photoMatch.value,
     photoMeta: (id) => photoMeta(id),
     orphanAwards: orphanAwards.value,
+    unreadAwardSheet: state.unreadAwardSheet,
     assets,
     medalFiles: state.template.medals.map((m) => m.file),
     overrides: state.overrides,
@@ -56,7 +57,7 @@ async function run() {
 /** 資料有變就（稍等一下）重新檢查；整個程式只呼叫一次 */
 export function startIssueWatcher() {
   watch(
-    () => [state.template, state.rawRows, state.awardRows, state.photoFiles, state.overrides, state.imageVersion, state.idColumn, state.nameColumn],
+    () => [state.template, state.rawRows, state.awardRows, state.photoFiles, state.overrides, state.imageVersion, state.idColumn, state.nameColumn, state.unreadAwardSheet],
     () => {
       clearTimeout(timer)
       timer = window.setTimeout(() => void run(), 350)

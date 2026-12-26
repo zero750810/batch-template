@@ -9,11 +9,15 @@ export interface ParsedRoster {
   awardRows: { id: string; award: Award }[]
   idColumn: string | null
   nameColumn: string | null
+  /** 一個獎項都沒讀到，但這張工作表裡有資料 */
+  unreadAwardSheet?: string
 }
 
-const ID_NAMES = ['編號', 'id', 'no', 'no.', '員編', '編碼']
+const ID_NAMES = ['編號', 'id', 'no', 'no.', '員編', '編碼', '工號', '學號', '員工編號']
 const NAME_NAMES = ['姓名', '名字', 'name']
 export const AWARD_SHEET = '獎項'
+const AWARD_SHEET_ALIASES = ['獎項表', '得獎', '得獎名單', '獎牌', '奖项']
+const AWARD_NAMES = [AWARD_SHEET, '獎項名稱', '獎牌', '獎名', '奖项']
 
 export function detectColumn(headers: string[], candidates: string[]): string | null {
   const lc = candidates.map((c) => c.toLowerCase())
@@ -26,9 +30,25 @@ export function detectColumn(headers: string[], candidates: string[]): string | 
 
 const cell = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim()
 
-/** 純函式：把工作表的二維陣列整理成名單。第一張表＝名單，名為「獎項」的表＝獎項。 */
+function findAwardSheet(sheets: Sheet[]): Sheet | undefined {
+  const named = (n: string) => sheets.find((s) => s.name.trim() === n)
+  const exact = named(AWARD_SHEET)
+  if (exact) return exact
+  // 別名不套用在第一張表：第一張一定是名單（例如名單就叫「得獎名單」）
+  return AWARD_SHEET_ALIASES.map(named).find((s) => s && s !== sheets[0])
+}
+
+/** 名單以外、看起來是表格且有資料的工作表。說明頁、空白表、只有一欄文字的不算 */
+function unreadSheet(sheets: Sheet[], main: Sheet | undefined, awardSheet: Sheet | undefined): string | undefined {
+  const filled = (r: string[] = []) => r.filter((c) => cell(c) !== '').length
+  if (awardSheet?.rows.slice(1).some((r) => filled(r))) return awardSheet.name
+  return sheets.find((s) => s !== main && s !== awardSheet && !/說明|説明|备注|備註|readme/i.test(s.name)
+    && filled(s.rows[0]) >= 2 && s.rows.slice(1).some((r) => filled(r) >= 2))?.name
+}
+
+/** 純函式：把工作表的二維陣列整理成名單。第一張表＝名單，名為「獎項」（或常見別名）的表＝獎項。 */
 export function parseSheets(sheets: Sheet[]): ParsedRoster {
-  const awardSheet = sheets.find((s) => s.name.trim() === AWARD_SHEET)
+  const awardSheet = findAwardSheet(sheets)
   const main = sheets.find((s) => s !== awardSheet) ?? sheets[0]
   const headers: string[] = []
   const rows: Record<string, string>[] = []
@@ -52,16 +72,17 @@ export function parseSheets(sheets: Sheet[]): ParsedRoster {
   if (awardSheet && awardSheet.rows.length) {
     const ah = awardSheet.rows[0].map(cell)
     const idC = detectColumn(ah, ID_NAMES) ?? '編號'
-    const col = (n: string) => ah.indexOf(n)
+    const awardColumn = detectColumn(ah, AWARD_NAMES)
     const iId = ah.indexOf(idC)
-    const iName = col('獎項')
+    const iName = awardColumn === null ? -1 : ah.indexOf(awardColumn)
     for (const r of awardSheet.rows.slice(1)) {
       if (r.every((c) => cell(c) === '')) continue
       const name = iName >= 0 ? cell(r[iName]) : ''
       if (name) awardRows.push({ id: iId >= 0 ? cell(r[iId]) : '', award: { name } })
     }
   }
-  return { headers, rows, awardRows, idColumn, nameColumn }
+  const unreadAwardSheet = awardRows.length ? undefined : unreadSheet(sheets, main, awardSheet)
+  return { headers, rows, awardRows, idColumn, nameColumn, ...(unreadAwardSheet ? { unreadAwardSheet } : {}) }
 }
 
 export interface BuiltPeople { people: Person[]; orphanAwards: { id: string; award: Award }[] }
@@ -95,20 +116,34 @@ export function buildPeople(
   return { people, orphanAwards }
 }
 
+/** 編號換了一套時，把用編號記的東西（單人微調、目前選的人）依列順序搬到新編號 */
+export function remapByRow<T>(oldIds: string[], newIds: string[], byId: Record<string, T>, current: string): { byId: Record<string, T>; current: string } {
+  return {
+    byId: Object.fromEntries(oldIds.flatMap((id, i) => (id in byId ? [[newIds[i], byId[id]]] : []))),
+    current: newIds[oldIds.indexOf(current)] ?? newIds[0] ?? '',
+  }
+}
+
 function decodeCsv(buf: ArrayBuffer): string {
   let s = new TextDecoder('utf-8').decode(buf)
   if (s.includes('�')) s = new TextDecoder('big5').decode(buf)
   return s.replace(/^﻿/, '')
 }
 
+/** CSV 為了保住前面的 0 常寫成 ="001"（Excel 打開會顯示 001）；照原字讀進來後要剝掉外面那層 */
+const unwrapText = (s: string) => {
+  const m = /^="((?:[^"]|"")*)"$/.exec(s)
+  return m ? m[1].replace(/""/g, '"') : s
+}
+
 /** 瀏覽器端：讀 xlsx / csv 檔 */
 export async function readRosterFile(file: File): Promise<ParsedRoster> {
   const buf = await file.arrayBuffer()
   const isCsv = /\.(csv|txt)$/i.test(file.name)
-  const wb = isCsv ? XLSX.read(decodeCsv(buf), { type: 'string' }) : XLSX.read(buf, { type: 'array' })
-  const sheets: Sheet[] = wb.SheetNames.map((name) => ({
-    name,
-    rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, defval: '' }) as string[][],
-  }))
+  const wb = isCsv ? XLSX.read(decodeCsv(buf), { type: 'string', raw: true }) : XLSX.read(buf, { type: 'array' })
+  const sheets: Sheet[] = wb.SheetNames.map((name) => {
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, defval: '' }) as string[][]
+    return { name, rows: isCsv ? rows.map((r) => r.map((c) => unwrapText(String(c)))) : rows }
+  })
   return parseSheets(sheets)
 }

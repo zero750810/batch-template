@@ -12,11 +12,28 @@ export function supportsWebp(): boolean {
   return c.toDataURL('image/webp').startsWith('data:image/webp')
 }
 
+const MAX_NAME_BYTES = 200
+const utf8 = new TextEncoder()
+
+/** 切到指定的 UTF-8 長度以內，以看得到的「一個字」為單位（emoji 組合不拆開） */
+function cutBytes(text: string, max: number): string {
+  let out = '', size = 0
+  for (const { segment } of new Intl.Segmenter().segment(text)) {
+    size += utf8.encode(segment).length
+    if (size > max) break
+    out += segment
+  }
+  return out
+}
+
 /** 檔名「編號-姓名.副檔名」，非法字元換成底線，重複的加流水號 */
 export function safeFileName(p: Person, ext: string, used: Set<string>): string {
   const base = `${p.id}-${p.name}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().replace(/^\.+/, '_') || 'untitled'
-  let name = `${base}.${ext}`
-  for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}(${i}).${ext}`
+  let name = ''
+  for (let i = 1; !name || used.has(name.toLowerCase()); i++) {
+    const tail = `${i > 1 ? `(${i})` : ''}.${ext}`
+    name = cutBytes(base, MAX_NAME_BYTES - utf8.encode(tail).length).trimEnd() + tail
+  }
   used.add(name.toLowerCase())
   return name
 }

@@ -6,7 +6,7 @@ import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
 import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
 import { matchPhotos, PHOTO_COLUMN, photosToReplace } from './core/photos'
 import type { Assets, ImageInfo } from './core/render'
-import { buildPeople, readRosterFile, type ParsedRoster } from './core/roster'
+import { buildPeople, readRosterFile, remapByRow, type ParsedRoster } from './core/roster'
 import * as storage from './core/storage'
 import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template, TextLayer } from './core/types'
 
@@ -22,6 +22,8 @@ export const state = reactive({
   idColumn: null as string | null,
   nameColumn: null as string | null,
   rosterName: '',
+  /** 名單裡有資料、卻一個獎都沒讀到的工作表名（空字串＝沒有） */
+  unreadAwardSheet: '',
   photoFiles: [] as PhotoFileMeta[],
   overrides: {} as Record<string, PersonOverrides>,
   currentPersonId: '',
@@ -332,6 +334,7 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
   state.idColumn = r.idColumn
   state.nameColumn = r.nameColumn
   state.rosterName = fileName
+  state.unreadAwardSheet = r.unreadAwardSheet ?? ''
   state.overrides = {}
   state.currentPersonId = people.value[0]?.id ?? ''
   // 在網站上換過照片後又匯入同一份名單：名單寫的還是舊檔名，已經不在了，就沿用換好的那張
@@ -347,7 +350,8 @@ export async function importRosterFile(file: File) {
 }
 
 /** bad＝打不開、已略過的檔名；saved＝false 表示瀏覽器空間不夠，關掉分頁就會不見 */
-export interface PhotosAdded { count: number; bad: string[]; saved: boolean }
+/** same＝這一批裡撞名的檔名，與撞名的總張數（只用得到每個檔名的最後一張） */
+export interface PhotosAdded { count: number; bad: string[]; saved: boolean; same: { names: string[]; total: number } }
 
 export async function addPhotoFiles(files: File[]): Promise<PhotosAdded> {
   return withBusy(`正在處理 ${files.length} 張照片…`, async () => {
@@ -358,12 +362,12 @@ export async function addPhotoFiles(files: File[]): Promise<PhotosAdded> {
     for (const x of moves) pointPhoto(x.personId, x.file)
     const saved = await dropReplaced(old)
     state.imageVersion++
-    return { count: r.names.length, bad: r.bad, saved: r.saved && saved }
+    return { count: r.names.length, bad: r.bad, saved: r.saved && saved, same: r.same }
   })
 }
 
 async function storePhotos(files: File[]) {
-  const names: string[] = [], bad: string[] = []
+  const seen = new Map<string, number>(), bad: string[] = []
   let saved = true
   for (const f of files) {
     if (!/^image\//.test(f.type) && !/\.(png|webp|jpe?g)$/i.test(f.name)) continue
@@ -375,10 +379,19 @@ async function storePhotos(files: File[]) {
     const i = state.photoFiles.findIndex((x) => x.name === f.name)
     if (i >= 0) state.photoFiles[i] = meta
     else state.photoFiles.push(meta)
-    names.push(f.name)
+    seen.set(f.name, (seen.get(f.name) ?? 0) + 1)
     try { await storage.putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
   }
-  return { names, bad, saved }
+  const dup = [...seen].filter(([, n]) => n > 1)
+  return { names: [...seen.keys()], bad, saved, same: { names: dup.map(([n]) => n), total: dup.reduce((sum, [, n]) => sum + n, 0) } }
+}
+
+export function setIdColumn(column: string | null) {
+  const old = people.value.map((p) => p.id)
+  state.idColumn = column
+  const next = remapByRow(old, people.value.map((p) => p.id), state.overrides, state.currentPersonId)
+  state.overrides = next.byId
+  state.currentPersonId = next.current
 }
 
 /** 名單的列和 people 一對一，順序相同 */
@@ -553,6 +566,7 @@ interface Meta {
   idColumn: string | null
   nameColumn: string | null
   rosterName: string
+  unreadAwardSheet?: string
   photoFiles: PhotoFileMeta[]
   overrides: Record<string, PersonOverrides>
   currentPersonId: string
@@ -563,7 +577,7 @@ interface Meta {
 function snapshot(): Meta {
   return JSON.parse(JSON.stringify({
     v: 1, template: state.template, headers: state.headers, rawRows: state.rawRows, awardRows: state.awardRows,
-    idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, photoFiles: state.photoFiles,
+    idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, unreadAwardSheet: state.unreadAwardSheet, photoFiles: state.photoFiles,
     overrides: state.overrides, currentPersonId: state.currentPersonId, view: state.focus ? 'wall' : state.view, packageProblems: state.packageProblems,
   }))
 }
@@ -594,6 +608,7 @@ export async function restore(): Promise<boolean> {
     state.idColumn = meta.idColumn
     state.nameColumn = meta.nameColumn
     state.rosterName = meta.rosterName
+    state.unreadAwardSheet = meta.unreadAwardSheet ?? ''
     state.overrides = meta.overrides
     state.currentPersonId = meta.currentPersonId
     state.view = meta.view ?? 'edit'
@@ -609,7 +624,7 @@ export async function restore(): Promise<boolean> {
 let saveTimer: number | undefined
 export function startAutosave() {
   watch(
-    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName, state.view, state.packageProblems],
+    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName, state.unreadAwardSheet, state.view, state.packageProblems],
     () => {
       clearTimeout(saveTimer)
       saveTimer = window.setTimeout(() => { void storage.putMeta(snapshot()) }, 400)
@@ -631,7 +646,7 @@ function resetState() {
   runtime.fontBlobs.clear()
   state.template = emptyTemplate()
   state.headers = []; state.rawRows = []; state.awardRows = []
-  state.idColumn = null; state.nameColumn = null; state.rosterName = ''
+  state.idColumn = null; state.nameColumn = null; state.rosterName = ''; state.unreadAwardSheet = ''
   state.photoFiles = []
   state.overrides = {}
   state.currentPersonId = ''
