@@ -25,9 +25,10 @@ async function switchEvent() {
   dialog.warning({
     title: '剛剛的變動沒有存到',
     content: '瀏覽器空間不夠，或是存不進去。現在離開，沒存到的部分會不見。可以先留在這一場，用「匯出全部」或「下載模板檔」留一份。',
-    positiveText: '仍要離開',
-    negativeText: '留在這一場',
-    onPositiveClick: () => { void leaveEvent(true) },
+    // 亮起來的是安全的那顆，手快按下去也不會掉東西
+    positiveText: '留在這一場',
+    negativeText: '仍要離開',
+    onNegativeClick: () => { void leaveEvent(true) },
   })
 }
 const hasPhotoLayer = computed(() => state.template.layers.some((l) => l.type === 'photo'))
