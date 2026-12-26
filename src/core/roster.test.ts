@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPeople, detectColumn, parseSheets, readRosterFile, remapByRow } from './roster'
+import { buildPeople, detectColumn, parseSheets, readRosterFile, remapByRow, defaultAwardPick, pickedAwards } from './roster'
 
 describe('名單解析', () => {
   const sheets = [
@@ -107,4 +107,23 @@ it('CSV 用 ="001" 保住前面的 0：讀成 001；其他等號開頭的字不�
   const r = await readRosterFile(new File([csv], '名單.csv'))
   expect(r.headers).toEqual(['編號', '姓名', '備註'])
   expect(r.rows.map((x) => [x['編號'], x['姓名'], x['備註']])).toEqual([['001', '甲', '=1+1'], ['002', '乙', '="x"&"y"']])
+})
+
+describe('手動指定獎項位置', () => {
+  const sheets = [
+    { name: '名單', rows: [['編號', '姓名', '得什麼'], ['001', '甲', '金獎'], ['', '', ''], ['', '乙', '銀獎']] },
+    { name: '表揚', rows: [['代號', '得什麼'], ['001', '金獎'], ['001', '銀獎']] },
+  ]
+  it('另一張表：指定編號欄和獎項欄', () => {
+    expect(defaultAwardPick(sheets, '表揚')).toEqual({ sheet: '表揚', column: null, idColumn: null })
+    expect(pickedAwards(sheets, { sheet: '表揚', column: '得什麼', idColumn: null })).toEqual([])
+    const rows = pickedAwards(sheets, { sheet: '表揚', column: '得什麼', idColumn: '代號' })
+    const p = parseSheets(sheets)
+    expect(buildPeople(p.rows, rows, p.idColumn, p.nameColumn).people[0].awards.map((a) => a.name)).toEqual(['金獎', '銀獎'])
+  })
+  it('寫在名單同一張表：照列算，編號空白的人也拿得到', () => {
+    const p = parseSheets(sheets)
+    const rows = pickedAwards(sheets, { sheet: '名單', column: '得什麼', idColumn: null })
+    expect(buildPeople(p.rows, rows, p.idColumn, p.nameColumn).people.map((x) => x.awards.map((a) => a.name))).toEqual([['金獎'], ['銀獎']])
+  })
 })

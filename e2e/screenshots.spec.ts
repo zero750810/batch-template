@@ -1,6 +1,6 @@
 import { test } from '@playwright/test'
 import * as fs from 'node:fs'
-import { loadDemoViaUi, readZip, stageBox } from './helpers'
+import { loadDemoViaUi, readZip, stageBox, openApp } from './helpers'
 
 const OUT = 'docs/screenshots'
 const shot = (page: import('@playwright/test').Page, name: string) => page.screenshot({ path: `${OUT}/${name}.png` })
@@ -9,7 +9,7 @@ const go = (page: import('@playwright/test').Page, id: string) => page.evaluate(
 /** 產生 docs/screenshots：首頁、編輯器（9 顆與 1 顆獎牌）、單人微調、問題清單、匯出，以及實際匯出的成品圖 */
 test('產生截圖', async ({ page }) => {
   fs.mkdirSync(OUT, { recursive: true })
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome').waitFor()
   await shot(page, '01-首頁')
   await page.getByTestId('load-demo').click()

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemoViaUi, makePng } from './helpers'
+import { loadDemoViaUi, makePng, openApp } from './helpers'
 
 const bt = (page: import('@playwright/test').Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
 
@@ -70,7 +70,7 @@ async function panelMatchesCanvas(page: Page, step: string) {
 }
 
 test('新增、換圖、拖動、縮放、方向鍵之後，不換選取，面板立刻是畫布上的實際數值', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
   const png = (w: number, h: number) => ({ name: `${w}x${h}.png`, mimeType: 'image/png', buffer: makePng(w, h, () => [200, 160, 40, 255]) })
   await page.getByTestId('image-input').setInputFiles(png(600, 400))
@@ -120,7 +120,7 @@ const numbers = (o: unknown, path = ''): [string, number][] =>
 
 /** 右側面板會出現的所有數字欄：版面大小、文字（含進階）、獎牌組（含備用獎牌） */
 async function eachPanel(page: Page, run: (where: string) => Promise<void>) {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
   await run('版面大小')
   const openAll = () => page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true }))

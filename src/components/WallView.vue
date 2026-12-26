@@ -7,7 +7,7 @@ import { ThumbRenderer } from '../core/thumbs'
 import type { Person } from '../core/types'
 import { issuesByPerson, issuesState, looseIssues } from '../issuesStore'
 import { guideUrl } from '../site'
-import { assets, openFromWall, people, photoMatch, state, wallFocus } from '../store'
+import { assets, confirmPhoto, openFromWall, people, photoMatch, state, wallFocus } from '../store'
 import { usePackageIn } from '../usePackageIn'
 import Icon from './Icon.vue'
 
@@ -28,6 +28,11 @@ const rows = computed<Row[]>(() => {
   ]
 })
 const reason = (list: Issue[]) => [...new Set(list.map((i) => (i.kind === 'missingMedal' ? i.title : ISSUE_LABEL[i.kind])))].join('、')
+
+function pickAwards() {
+  state.view = 'edit'
+  state.tab = 'data'
+}
 
 function open(p: Person, issues: Issue[]) {
   openFromWall(p.id, issues.find((i) => i.kind === 'textOverflow')?.layerId)
@@ -151,7 +156,9 @@ const problemsForAi = computed(() => `我把整包放進網站，網站說有這
     <section v-if="looseIssues.length" class="mb-4 rounded-xl border border-line bg-panel p-4" data-testid="loose-issues">
       <h2 class="text-[14px] font-bold">有 {{ looseIssues.length }} 項{{ looseIssues.some((i) => i.kind === 'noAwards') ? '要確認' : '對不到人' }}</h2>
       <ul class="scroll-thin mt-1.5 max-h-32 overflow-auto text-[13px] leading-relaxed">
-        <li v-for="i in looseIssues" :key="i.key"><b>{{ i.title }}</b>　<span class="text-muted">{{ i.detail }}</span></li>
+        <li v-for="i in looseIssues" :key="i.key"><b>{{ i.title }}</b>　<span class="text-muted">{{ i.detail }}</span>
+          <button v-if="i.kind === 'noAwards'" class="btn btn-sm ml-2" data-testid="go-award-pick" @click="pickAwards">去選獎項欄位</button>
+        </li>
       </ul>
     </section>
 
@@ -172,6 +179,7 @@ const problemsForAi = computed(() => `我把整包放進網站，網站說有這
             <div class="min-w-0 flex-1">
               <div class="truncate text-[13px] font-bold" :title="r.p.name">{{ r.p.name || r.p.id }}</div>
               <div v-if="r.issues.length" class="text-[12px] leading-snug text-danger">{{ reason(r.issues) }}</div>
+              <button v-if="r.issues.some((i) => i.kind === 'wrongName')" class="btn btn-sm mt-1" :data-testid="`photo-ok-${r.p.id}`" @click="confirmPhoto(r.p.id)"><Icon name="check" :size="13" />照片沒錯</button>
             </div>
             <button v-if="hasPhotoLayer" class="btn btn-sm shrink-0" :class="photoMatch.byPerson[r.p.id] ? '' : 'btn-primary'" :data-testid="`photo-${r.p.id}`" @click="pick(r.p.id)">{{ photoMatch.byPerson[r.p.id] ? '換照片' : '選照片' }}</button>
           </div>

@@ -6,7 +6,10 @@ export interface Sheet { name: string; rows: string[][] }
 export interface ParsedRoster {
   headers: string[]
   rows: Record<string, string>[]
-  awardRows: { id: string; award: Award }[]
+  /** row＝獎項寫在名單同一張表時的第幾列（直接算給那個人，不靠編號） */
+  awardRows: { id: string; award: Award; row?: number }[]
+  /** 檔案裡的工作表原樣留著，讀不到獎項時讓人當場選 */
+  sheets?: Sheet[]
   idColumn: string | null
   nameColumn: string | null
   /** 一個獎項都沒讀到，但這張工作表裡有資料 */
@@ -82,7 +85,43 @@ export function parseSheets(sheets: Sheet[]): ParsedRoster {
     }
   }
   const unreadAwardSheet = awardRows.length ? undefined : unreadSheet(sheets, main, awardSheet)
-  return { headers, rows, awardRows, idColumn, nameColumn, ...(unreadAwardSheet ? { unreadAwardSheet } : {}) }
+  return { headers, rows, awardRows, sheets, idColumn, nameColumn, ...(unreadAwardSheet ? { unreadAwardSheet } : {}) }
+}
+
+/** 人手動指定的獎項位置 */
+export interface AwardPick { sheet: string; column: string | null; idColumn: string | null }
+
+/** 工作表的欄名（和名單同一套規則：空白叫「欄N」，重複的加底線） */
+export function headersOf(sheet: Sheet | undefined): string[] {
+  const headers: string[] = []
+  sheet?.rows[0]?.forEach((h, i) => {
+    let name = cell(h) || `欄${i + 1}`
+    while (headers.includes(name)) name += '_'
+    headers.push(name)
+  })
+  return headers
+}
+
+export const mainSheet = (sheets: Sheet[]): Sheet | undefined => {
+  const award = findAwardSheet(sheets)
+  return sheets.find((s) => s !== award) ?? sheets[0]
+}
+
+export const defaultAwardPick = (sheets: Sheet[], name: string): AwardPick => {
+  const headers = headersOf(sheets.find((s) => s.name === name))
+  return { sheet: name, column: detectColumn(headers, AWARD_NAMES), idColumn: detectColumn(headers, ID_NAMES) }
+}
+
+export function pickedAwards(sheets: Sheet[], pick: AwardPick): ParsedRoster['awardRows'] {
+  const sheet = sheets.find((s) => s.name === pick.sheet)
+  const headers = headersOf(sheet)
+  const iName = pick.column === null ? -1 : headers.indexOf(pick.column)
+  if (!sheet || iName < 0) return []
+  const data = sheet.rows.slice(1).filter((r) => r.some((c) => cell(c) !== ''))
+  if (sheet === mainSheet(sheets)) return data.flatMap((r, row) => (cell(r[iName]) ? [{ id: '', row, award: { name: cell(r[iName]) } }] : []))
+  const iId = pick.idColumn === null ? -1 : headers.indexOf(pick.idColumn)
+  if (iId < 0) return []
+  return data.flatMap((r) => (cell(r[iName]) ? [{ id: cell(r[iId]), award: { name: cell(r[iName]) } }] : []))
 }
 
 export interface BuiltPeople { people: Person[]; orphanAwards: { id: string; award: Award }[] }
@@ -109,7 +148,7 @@ export function buildPeople(
   const byId = new Map(people.map((p) => [p.id, p]))
   const orphanAwards: BuiltPeople['orphanAwards'] = []
   for (const a of awardRows) {
-    const p = byId.get(a.id)
+    const p = a.row === undefined ? byId.get(a.id) : people[a.row]
     if (p) p.awards.push(a.award)
     else orphanAwards.push(a)
   }

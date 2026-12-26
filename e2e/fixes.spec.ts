@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import * as fs from 'node:fs'
-import { loadDemoViaUi, makePng, stageBox } from './helpers'
+import { loadDemoViaUi, makePng, stageBox, openApp } from './helpers'
 
 const OUT = 'docs/screenshots'
 const bt = (page: Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
 const blank = async (page: Page) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
 }
 
@@ -53,7 +53,7 @@ test('R3 壞掉的模板檔載入失敗，舊模板完好', async ({ page }) => 
 })
 
 test('M2 載入示範有忙碌提示；M3 窄視窗單人橫幅可讀', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('load-demo').click()
   await expect(page.getByTestId('busy')).toContainText('正在準備示範')
   await page.screenshot({ path: `${OUT}/M2-載入中.png` })

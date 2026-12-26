@@ -5,16 +5,24 @@ import { newLayer, uid } from './core/defaults'
 import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
 import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
 import { matchPhotos, PHOTO_COLUMN, photosToReplace } from './core/photos'
+import { okPhotoKey } from './core/issues'
+import { mergeMeta, same, type Meta, type PhotoFileMeta } from './core/merge'
 import type { Assets, ImageInfo } from './core/render'
-import { buildPeople, readRosterFile, remapByRow, type ParsedRoster } from './core/roster'
+import { buildPeople, defaultAwardPick, mainSheet, pickedAwards, readRosterFile, remapByRow, type AwardPick, type ParsedRoster, type Sheet } from './core/roster'
 import * as storage from './core/storage'
 import type { BoxOverride, FontMeta, Layer, LayerType, Person, PersonOverrides, Template, TextLayer } from './core/types'
 
-export interface PhotoFileMeta { name: string; size: number; width: number; height: number; opaque: boolean }
+export type { PhotoFileMeta }
 
 export const emptyTemplate = (): Template => ({ width: 1440, height: 2160, layers: [], assets: [], fonts: [], medals: [] })
 
 export const state = reactive({
+  /** 現在開著哪一場活動；null＝在「這次是哪一場活動」 */
+  eventId: null as string | null,
+  eventName: '',
+  events: [] as storage.EventEntry[],
+  /** 別的分頁把這場刪了之類，回到選活動畫面時要講的話 */
+  notice: '',
   template: emptyTemplate(),
   headers: [] as string[],
   rawRows: [] as Record<string, string>[],
@@ -22,6 +30,10 @@ export const state = reactive({
   idColumn: null as string | null,
   nameColumn: null as string | null,
   rosterName: '',
+  rosterRev: '',
+  sheets: [] as Sheet[],
+  awardPick: null as AwardPick | null,
+  okPhotos: [] as string[],
   /** 名單裡有資料、卻一個獎都沒讀到的工作表名（空字串＝沒有） */
   unreadAwardSheet: '',
   photoFiles: [] as PhotoFileMeta[],
@@ -61,6 +73,11 @@ const runtime = {
   photoImages: new Map<string, ImageInfo>(),
   fontBlobs: new Map<string, Blob>(),
 }
+
+/** 這個分頁記得：每張照片載入的是哪一次放的 */
+const photoRevs = new Map<string, string | undefined>()
+const putBlob = (key: string, blob: Blob) => storage.putBlob(state.eventId ?? '', key, blob)
+const delBlob = (key: string) => storage.delBlob(state.eventId ?? '', key)
 
 const built = computed(() => buildPeople(state.rawRows, state.awardRows, state.idColumn, state.nameColumn))
 export const people = computed<Person[]>(() => built.value.people)
@@ -224,7 +241,7 @@ export async function addAssetFile(file: Blob, name: string): Promise<string> {
   runtime.assetBlobs.set(id, file)
   runtime.assetImages.set(id, info)
   state.template.assets.push({ id, name, mime: file.type || 'image/png' })
-  await storage.putBlob(`asset:${id}`, file)
+  await putBlob(`asset:${id}`, file)
   state.imageVersion++
   return id
 }
@@ -257,7 +274,7 @@ export function removeMedal(file: string): Promise<void> {
   if (j >= 0) state.template.assets.splice(j, 1)
   runtime.assetBlobs.delete(id); runtime.assetImages.delete(id)
   state.imageVersion++
-  return storage.delBlob(`asset:${id}`) // 畫面上的狀態先同步清掉，儲存空間稍後跟上
+  return delBlob(`asset:${id}`) // 畫面上的狀態先同步清掉，儲存空間稍後跟上
 }
 
 export async function removeAllMedals() {
@@ -313,7 +330,7 @@ export async function addFont(file: File): Promise<FontMeta> {
   const blob = new Blob([buf], { type: meta.mime })
   runtime.fontBlobs.set(family, blob)
   state.template.fonts.push(meta)
-  await storage.putBlob(`font:${family}`, blob)
+  await putBlob(`font:${family}`, blob)
   state.imageVersion++
   return meta
 }
@@ -334,6 +351,9 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
   state.idColumn = r.idColumn
   state.nameColumn = r.nameColumn
   state.rosterName = fileName
+  state.rosterRev = uid('r')
+  state.sheets = r.sheets ?? []
+  state.awardPick = null
   state.unreadAwardSheet = r.unreadAwardSheet ?? ''
   state.overrides = {}
   state.currentPersonId = people.value[0]?.id ?? ''
@@ -343,6 +363,26 @@ export function applyRoster(r: ParsedRoster, fileName: string) {
     const had = missing.has(p.id) && before.get(`${p.id}\n${p.name}`)
     if (had) state.rawRows[i][PHOTO_COLUMN] = had
   })
+}
+
+/** 讀不到獎項時，人指定哪張工作表、哪一欄 */
+export function setAwardPick(change: Partial<AwardPick>) {
+  const sheet = change.sheet ?? state.awardPick?.sheet ?? state.unreadAwardSheet ?? ''
+  const now = !state.awardPick || (change.sheet && change.sheet !== state.awardPick.sheet) ? defaultAwardPick(state.sheets, sheet) : state.awardPick
+  const pick = { ...now, ...change }
+  state.awardPick = pick
+  state.awardRows = pickedAwards(state.sheets, pick)
+  state.unreadAwardSheet = state.awardRows.length ? '' : pick.sheet
+}
+/** 名單那張表（獎項和人寫在同一張時，不用另外選編號欄） */
+export const rosterSheetName = computed(() => mainSheet(state.sheets)?.name ?? '')
+
+export function confirmPhoto(personId: string) {
+  const p = people.value.find((x) => x.id === personId)
+  const file = photoMatch.value.byPerson[personId]
+  if (!p || !file) return
+  const key = okPhotoKey(p.name, file, state.photoFiles.find((f) => f.name === file)?.rev)
+  if (!state.okPhotos.includes(key)) state.okPhotos = [...state.okPhotos, key]
 }
 
 export async function importRosterFile(file: File) {
@@ -373,14 +413,15 @@ async function storePhotos(files: File[]) {
     if (!/^image\//.test(f.type) && !/\.(png|webp|jpe?g)$/i.test(f.name)) continue
     let info: ImageInfo
     try { info = await decodeImage(f) } catch { bad.push(f.name); continue }
-    const meta: PhotoFileMeta = { name: f.name, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) }
+    const meta: PhotoFileMeta = { name: f.name, rev: uid('p'), size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) }
     runtime.photoBlobs.set(f.name, f)
     runtime.photoImages.set(f.name, info)
+    photoRevs.set(f.name, meta.rev)
     const i = state.photoFiles.findIndex((x) => x.name === f.name)
     if (i >= 0) state.photoFiles[i] = meta
     else state.photoFiles.push(meta)
     seen.set(f.name, (seen.get(f.name) ?? 0) + 1)
-    try { await storage.putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
+    try { await putBlob(`photo:${f.name}`, f) } catch (e) { console.warn('瀏覽器存不下', e); saved = false }
   }
   const dup = [...seen].filter(([, n]) => n > 1)
   return { names: [...seen.keys()], bad, saved, same: { names: dup.map(([n]) => n), total: dup.reduce((sum, [, n]) => sum + n, 0) } }
@@ -402,7 +443,7 @@ function pointPhoto(personId: string, file: string) {
 
 /** 被換掉、已經沒有人用的舊照片移除。先把新的對應存好才刪，這時關掉分頁也不會兩張都沒有 */
 async function dropReplaced(old: (string | undefined)[]): Promise<boolean> {
-  try { await storage.putMeta(snapshot()) } catch (e) { console.warn('瀏覽器存不下', e); return false }
+  try { await save() } catch (e) { console.warn('瀏覽器存不下', e); return false }
   for (const f of new Set(old)) if (f && photoMatch.value.unused.includes(f)) await removePhoto(f)
   return true
 }
@@ -431,7 +472,7 @@ export async function removePhoto(name: string) {
   runtime.photoImages.delete(name)
   state.photoFiles = state.photoFiles.filter((f) => f.name !== name)
   state.imageVersion++
-  await storage.delBlob(`photo:${name}`)
+  await delBlob(`photo:${name}`)
 }
 
 export async function removeAllPhotos() {
@@ -440,7 +481,7 @@ export async function removeAllPhotos() {
   runtime.photoImages.clear()
   state.photoFiles = []
   state.imageVersion++
-  for (const n of names) await storage.delBlob(`photo:${n}`)
+  for (const n of names) await delBlob(`photo:${n}`)
 }
 
 // ---------- 換人與單人微調 ----------
@@ -536,12 +577,12 @@ export async function templateFromFile(text: string) {
   for (const a of newAssets) {
     runtime.assetBlobs.set(a.id, a.blob)
     runtime.assetImages.set(a.id, a.info)
-    await storage.putBlob(`asset:${a.id}`, a.blob)
+    await putBlob(`asset:${a.id}`, a.blob)
   }
   for (const f of newFonts) {
     document.fonts.add(f.face)
     runtime.fontBlobs.set(f.meta.family, f.blob)
-    await storage.putBlob(`font:${f.meta.family}`, f.blob)
+    await putBlob(`font:${f.meta.family}`, f.blob)
   }
   state.selectedLayerId = ''
   state.overrides = {}
@@ -550,93 +591,287 @@ export async function templateFromFile(text: string) {
 }
 
 async function clearTemplateBlobs() {
-  for (const a of state.template.assets) await storage.delBlob(`asset:${a.id}`)
-  for (const f of state.template.fonts) await storage.delBlob(`font:${f.family}`)
+  for (const a of state.template.assets) await delBlob(`asset:${a.id}`)
+  for (const f of state.template.fonts) await delBlob(`font:${f.family}`)
   runtime.assetBlobs.clear()
   runtime.assetImages.clear()
 }
 
-// ---------- 自動存檔 ----------
-interface Meta {
-  v: 1
-  template: Template
-  headers: string[]
-  rawRows: Record<string, string>[]
-  awardRows: ParsedRoster['awardRows']
-  idColumn: string | null
-  nameColumn: string | null
-  rosterName: string
-  unreadAwardSheet?: string
-  photoFiles: PhotoFileMeta[]
-  overrides: Record<string, PersonOverrides>
-  currentPersonId: string
-  view?: 'edit' | 'wall'
-  packageProblems?: string[]
-}
-
+// ---------- 活動與自動存檔 ----------
 function snapshot(): Meta {
   return JSON.parse(JSON.stringify({
     v: 1, template: state.template, headers: state.headers, rawRows: state.rawRows, awardRows: state.awardRows,
-    idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, unreadAwardSheet: state.unreadAwardSheet, photoFiles: state.photoFiles,
+    idColumn: state.idColumn, nameColumn: state.nameColumn, rosterName: state.rosterName, rosterRev: state.rosterRev || undefined,
+    sheets: state.sheets, awardPick: state.awardPick, unreadAwardSheet: state.unreadAwardSheet, photoFiles: state.photoFiles, okPhotos: state.okPhotos,
     overrides: state.overrides, currentPersonId: state.currentPersonId, view: state.focus ? 'wall' : state.view, packageProblems: state.packageProblems,
   }))
 }
+const emptyMeta = (template = emptyTemplate()): Meta => ({
+  v: 1, template, headers: [], rawRows: [], awardRows: [], idColumn: null, nameColumn: null, rosterName: '', sheets: [], awardPick: null,
+  unreadAwardSheet: '', photoFiles: [], okPhotos: [], overrides: {}, currentPersonId: '', view: 'edit', packageProblems: [],
+})
+/** 舊版存的少幾個欄位，補齊才好比較 */
+const fill = (m: Meta): Meta => ({ ...emptyMeta(), ...m, template: { ...m.template, fonts: m.template.fonts ?? [], medals: m.template.medals ?? [] } })
+/** 別人也看得到的部分（正在看誰、看哪個畫面是各分頁自己的） */
+const content = ({ currentPersonId: _p, view: _v, ...rest }: Meta) => rest
 
-export async function restore(): Promise<boolean> {
-  try {
-    const meta = await storage.getMeta<Meta>()
-    if (!meta || meta.v !== 1) return false
-    meta.template.medals ??= []
-    state.template = meta.template
-    for (const a of meta.template.assets) {
-      const b = await storage.getBlob(`asset:${a.id}`)
-      if (b) { runtime.assetBlobs.set(a.id, b); runtime.assetImages.set(a.id, await decodeImage(b)) }
-    }
-    for (const f of meta.template.fonts) {
-      const b = await storage.getBlob(`font:${f.family}`)
-      if (b) await registerFont(f, b)
-    }
-    const photos: PhotoFileMeta[] = []
-    for (const p of meta.photoFiles) {
-      const b = await storage.getBlob(`photo:${p.name}`)
-      if (b) { runtime.photoBlobs.set(p.name, b); runtime.photoImages.set(p.name, await decodeImage(b)); photos.push(p) }
-    }
-    state.photoFiles = photos
-    state.headers = meta.headers
-    state.rawRows = meta.rawRows
-    state.awardRows = meta.awardRows
-    state.idColumn = meta.idColumn
-    state.nameColumn = meta.nameColumn
-    state.rosterName = meta.rosterName
-    state.unreadAwardSheet = meta.unreadAwardSheet ?? ''
-    state.overrides = meta.overrides
-    state.currentPersonId = meta.currentPersonId
-    state.view = meta.view ?? 'edit'
-    state.packageProblems = meta.packageProblems ?? []
-    state.imageVersion++
-    return true
-  } catch (e) {
-    console.warn('還原自動存檔失敗', e)
-    return false
+/** 上次和庫裡對過的內容；null＝這一場還沒讀完，不可以寫 */
+let base: Meta | null = null
+/** 每開關一次活動加一，做到一半的讀寫發現換場了就作廢 */
+let epoch = 0
+const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('batch-template')
+const announce = () => channel?.postMessage(1)
+
+let queue: Promise<unknown> = Promise.resolve()
+/** 寫入一個接一個做 */
+function inOrder<T>(fn: () => Promise<T>): Promise<T> {
+  const next = queue.then(fn)
+  queue = next.catch(() => {})
+  return next
+}
+
+/** 只換掉真的不一樣的欄位，免得畫面上沒變的東西也重畫 */
+function apply(next: Meta, mine: Meta) {
+  const keys = ['template', 'headers', 'rawRows', 'awardRows', 'idColumn', 'nameColumn', 'rosterName', 'sheets', 'awardPick', 'unreadAwardSheet', 'photoFiles', 'okPhotos', 'overrides', 'packageProblems'] as const
+  let changed = false
+  for (const k of keys) {
+    if (same(next[k], mine[k])) continue
+    ;(state as Record<string, unknown>)[k] = JSON.parse(JSON.stringify(next[k] ?? null))
+    changed = true
   }
+  state.rosterRev = next.rosterRev ?? ''
+  if (changed && !people.value.some((p) => p.id === state.currentPersonId)) state.currentPersonId = people.value[0]?.id ?? ''
+}
+
+/**
+ * 存檔和「跟上別的分頁」是同一件事：同一筆交易裡讀庫裡現在的內容、和自己的合併、寫回去、套到畫面。
+ * 所以不管通知有沒有收到，都不會拿舊內容蓋掉別人的。
+ */
+export function save(): Promise<void> {
+  return inOrder(async () => {
+    const id = state.eventId, at = epoch
+    if (id === null || !base) return
+    let gone = false, shared = false
+    let next: Meta | null = null
+    await storage.transact(async (s) => {
+      const index = await storage.readIndex(s)
+      const stored = await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`)
+      if (at !== epoch || !base) return
+      const entry = index.find((e) => e.id === id)
+      if (!entry) { gone = true; return }
+      const mine = snapshot()
+      const theirs = stored ? fill(stored) : base
+      const merged = mergeMeta(base, mine, theirs)
+      shared = !same(content(merged), content(theirs))
+      if (shared || !same(merged, theirs)) {
+        s.put(merged, `${storage.prefixOf(id)}meta`)
+        entry.count = merged.rawRows.length
+        storage.writeIndex(s, index)
+      }
+      apply(merged, mine)
+      state.eventName = entry.name
+      next = { ...merged, currentPersonId: state.currentPersonId, view: mine.view }
+    })
+    if (at !== epoch) return
+    if (gone) return void leave('這場活動已經在另一個分頁刪掉了。')
+    if (next) base = next
+    if (shared) announce()
+    await hydrate(at)
+  })
+}
+
+/** 把畫面上用到、但這個分頁還沒有的圖和字型讀進來（別的分頁放的） */
+async function hydrate(at: number) {
+  const id = state.eventId ?? ''
+  let loaded = false
+  const load = async (key: string, use: (b: Blob) => Promise<void>) => {
+    try {
+      const b = await storage.getBlob(id, key)
+      if (b && at === epoch) { await use(b); loaded = true }
+    } catch (e) { console.warn('讀不進來', key, e) }
+  }
+  for (const a of state.template.assets) {
+    if (runtime.assetImages.has(a.id)) continue
+    await load(`asset:${a.id}`, async (b) => { const info = await decodeImage(b); runtime.assetBlobs.set(a.id, b); runtime.assetImages.set(a.id, info) })
+  }
+  for (const f of state.template.fonts) {
+    if (!runtime.fontBlobs.has(f.family)) await load(`font:${f.family}`, (b) => registerFont(f, b))
+  }
+  for (const p of state.photoFiles) {
+    if (runtime.photoImages.has(p.name) && photoRevs.get(p.name) === p.rev) continue
+    await load(`photo:${p.name}`, async (b) => { const info = await decodeImage(b); runtime.photoBlobs.set(p.name, b); runtime.photoImages.set(p.name, info); photoRevs.set(p.name, p.rev) })
+  }
+  if (loaded && at === epoch) state.imageVersion++
+}
+
+/** 打開一場活動：全部讀好才放到畫面上 */
+async function restore(id: string, at: number): Promise<boolean> {
+  const stored = await storage.transact(async (s) => {
+    const index = await storage.readIndex(s)
+    const entry = index.find((e) => e.id === id)
+    if (!entry) return null
+    entry.openedAt = Date.now()
+    storage.writeIndex(s, index)
+    return { name: entry.name, meta: await storage.read<Meta>(s, `${storage.prefixOf(id)}meta`) }
+  })
+  if (!stored || at !== epoch) return false
+  const meta = stored.meta ? fill(stored.meta) : emptyMeta()
+  state.eventId = id
+  state.template = meta.template
+  state.photoFiles = meta.photoFiles
+  await hydrate(at) // base 還是空的，這段時間不會存檔
+  if (at !== epoch) return false
+  // 照片本體不見的那幾筆不留
+  state.photoFiles = meta.photoFiles.filter((p) => runtime.photoImages.has(p.name))
+  state.headers = meta.headers
+  state.rawRows = meta.rawRows
+  state.awardRows = meta.awardRows
+  state.idColumn = meta.idColumn
+  state.nameColumn = meta.nameColumn
+  state.rosterName = meta.rosterName
+  state.rosterRev = meta.rosterRev ?? ''
+  state.sheets = meta.sheets ?? []
+  state.awardPick = meta.awardPick ?? null
+  state.unreadAwardSheet = meta.unreadAwardSheet ?? ''
+  state.okPhotos = meta.okPhotos ?? []
+  state.overrides = meta.overrides
+  state.currentPersonId = meta.currentPersonId
+  state.view = meta.view ?? 'edit'
+  state.packageProblems = meta.packageProblems ?? []
+  state.imageVersion++
+  base = JSON.parse(JSON.stringify(meta)) as Meta
+  state.eventName = stored.name
+  return true
+}
+
+function close() {
+  epoch++
+  base = null
+  clearTimeout(saveTimer)
+  resetState()
+  state.eventId = null
+  state.eventName = ''
+  state.busy = ''
+}
+
+export async function refreshEvents() {
+  state.events = [...(await storage.listEvents())].sort((a, b) => b.openedAt - a.openedAt)
+}
+
+async function leave(notice = '') {
+  close()
+  state.notice = notice
+  await refreshEvents()
+}
+
+export async function openEvent(id: string) {
+  close()
+  const at = epoch
+  state.notice = ''
+  state.busy = '正在打開活動…'
+  let ok = false
+  try { ok = await restore(id, at) } catch (e) { console.warn('打開活動失敗', e) }
+  if (at !== epoch) return
+  state.busy = ''
+  if (!ok) await leave('這場活動打不開。')
+}
+
+/** 回到「這次是哪一場活動」，先把還沒存的存好 */
+export async function leaveEvent() {
+  clearTimeout(saveTimer)
+  try { await save() } catch (e) { console.warn('瀏覽器存不下', e); state.notice = '瀏覽器空間不夠，剛剛最後的變動可能沒有存到。' }
+  await leave(state.notice)
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** 開新活動。reuse＝沿用最近一場的版型（名單和照片不帶）。名稱重複回傳 false */
+export async function createEvent(name: string, reuse: boolean): Promise<boolean> {
+  const id = uid('ev')
+  const made = await storage.transact(async (s) => {
+    const index = await storage.readIndex(s)
+    if (index.some((e) => sameName(e.name, name))) return false
+    const last = reuse ? [...index].sort((a, b) => b.openedAt - a.openedAt)[0] : undefined
+    let template = emptyTemplate()
+    if (last) {
+      const from = storage.prefixOf(last.id), to = storage.prefixOf(id)
+      const meta = await storage.read<Meta>(s, `${from}meta`)
+      if (meta) {
+        template = fill(meta).template
+        for (const key of [...template.assets.map((a) => `asset:${a.id}`), ...template.fonts.map((f) => `font:${f.family}`)]) {
+          const blob = await storage.read<Blob>(s, from + key)
+          if (blob) s.put(blob, to + key)
+        }
+      }
+    }
+    s.put(emptyMeta(template), `${storage.prefixOf(id)}meta`)
+    const now = Date.now()
+    storage.writeIndex(s, [...index, { id, name: name.trim(), createdAt: now, openedAt: now, count: 0 }])
+    return true
+  })
+  if (!made) return false
+  announce()
+  await openEvent(id)
+  return true
+}
+
+/** 整場刪掉：名單、照片、版型都不留 */
+export async function deleteEvent(id: string) {
+  await storage.transact(async (s) => {
+    const index = await storage.readIndex(s)
+    await storage.deleteEventKeys(s, id)
+    storage.writeIndex(s, index.filter((e) => e.id !== id))
+  })
+  announce()
+  await refreshEvents()
 }
 
 let saveTimer: number | undefined
+const trySave = () => void save().catch((e) => console.warn('瀏覽器存不下', e))
+
+/** 整個程式只呼叫一次 */
 export function startAutosave() {
   watch(
-    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName, state.unreadAwardSheet, state.view, state.packageProblems],
+    () => [state.template, state.headers, state.rawRows, state.awardRows, state.idColumn, state.nameColumn, state.photoFiles, state.overrides, state.currentPersonId, state.rosterName, state.sheets, state.awardPick, state.unreadAwardSheet, state.okPhotos, state.view, state.packageProblems],
     () => {
       clearTimeout(saveTimer)
-      saveTimer = window.setTimeout(() => { void storage.putMeta(snapshot()) }, 400)
+      saveTimer = window.setTimeout(trySave, 400)
     },
     { deep: true },
   )
+  // 別的分頁有變：同一場就合併進來，在選活動畫面就更新清單
+  if (channel) channel.onmessage = () => { if (state.eventId === null) void refreshEvents(); else trySave() }
+  // 切走時先存、切回來時跟上（通知漏掉也補得回來）
+  document.addEventListener('visibilitychange', () => { if (state.eventId !== null) trySave(); else if (!document.hidden) void refreshEvents() })
 }
 
-export async function clearEverything() {
+/** 「重新開始」：只清掉現在這一場，活動本身和其他場不動 */
+export async function clearEvent() {
   clearTimeout(saveTimer)
-  await storage.clearAllStorage()
-  resetState()
+  const id = state.eventId
+  if (id === null) return
+  await replaceContent(id, () => { resetState(); return [] })
+}
+
+/** 整場內容換掉。清舊的和寫新的是同一筆交易，中途關掉分頁也只會是全舊或全新 */
+function replaceContent(id: string, build: () => [string, unknown][]): Promise<void> {
+  return inOrder(async () => {
+    const at = epoch
+    const blobs = build()
+    const meta = snapshot()
+    await storage.transact(async (s) => {
+      const index = await storage.readIndex(s)
+      const entry = index.find((e) => e.id === id)
+      if (!entry) return
+      await storage.deleteEventKeys(s, id)
+      for (const [k, v] of blobs) s.put(v, storage.prefixOf(id) + k)
+      s.put(meta, `${storage.prefixOf(id)}meta`)
+      entry.count = meta.rawRows.length
+      storage.writeIndex(s, index)
+    })
+    if (at === epoch) base = meta
+    announce()
+  })
 }
 
 function resetState() {
@@ -644,9 +879,13 @@ function resetState() {
   runtime.assetBlobs.clear(); runtime.assetImages.clear()
   runtime.photoBlobs.clear(); runtime.photoImages.clear()
   runtime.fontBlobs.clear()
+  photoRevs.clear()
+  urlCache.forEach((u) => URL.revokeObjectURL(u))
+  urlCache.clear()
   state.template = emptyTemplate()
   state.headers = []; state.rawRows = []; state.awardRows = []
-  state.idColumn = null; state.nameColumn = null; state.rosterName = ''; state.unreadAwardSheet = ''
+  state.idColumn = null; state.nameColumn = null; state.rosterName = ''; state.rosterRev = ''; state.unreadAwardSheet = ''
+  state.sheets = []; state.awardPick = null; state.okPhotos = []
   state.photoFiles = []
   state.overrides = {}
   state.currentPersonId = ''
@@ -654,8 +893,26 @@ function resetState() {
   state.solo = false
   state.focus = false
   state.view = 'edit'
+  state.tab = 'layers'
+  state.zoom = 0
   state.packageProblems = []
+  wallFocus.value = ''
   state.imageVersion++
+}
+
+/** 匯出按下去那一刻的內容：之後再放照片、改版型、換場，都不影響這一次 */
+export function exportSnapshot() {
+  const copy = <T>(v: T) => JSON.parse(JSON.stringify(v)) as T
+  const images = new Map(state.template.assets.map((a) => [a.id, runtime.assetImages.get(a.id)]))
+  const list = copy(people.value)
+  const photos = new Map(list.map((p) => [p.id, assets.photo(p.id)]))
+  const medals = new Map(list.flatMap((p) => p.awards).map((a) => [a.name, assets.medal(a.name)]))
+  return {
+    template: copy(state.template),
+    people: list,
+    overrides: copy(state.overrides),
+    assets: { image: (id: string) => images.get(id), photo: (pid: string) => photos.get(pid), medal: (n: string) => medals.get(n) } as Assets,
+  }
 }
 
 /**
@@ -670,6 +927,8 @@ export async function loadProject(p: {
   photos: File[]
   medals?: File[]
 }): Promise<{ bad: string[]; saved: boolean }> {
+  const id = state.eventId, at = epoch
+  if (id === null) throw new Error('還沒選活動')
   const bad: string[] = []
   const open = async (b: Blob, name: string) => {
     try { return await decodeImage(b) } catch { bad.push(name); return null }
@@ -690,6 +949,7 @@ export async function loadProject(p: {
     if (info) photos.push({ file: f, info })
   }
 
+  if (at !== epoch) return { bad, saved: true } // 解圖的時候換場了，不可以放進別場
   resetState()
   const ok = new Set(layerImgs.map((a) => a.id))
   p.template.assets = p.template.assets.filter((a) => ok.has(a.id))
@@ -703,7 +963,9 @@ export async function loadProject(p: {
   }
   for (const { file: f, info } of photos) {
     runtime.photoBlobs.set(f.name, f); runtime.photoImages.set(f.name, info)
-    state.photoFiles.push({ name: f.name, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) })
+    const rev = uid('p')
+    photoRevs.set(f.name, rev)
+    state.photoFiles.push({ name: f.name, rev, size: f.size, width: info.width, height: info.height, opaque: imageHasOpaqueEdges(info.source as HTMLImageElement & { width: number; height: number }) })
   }
   applyRoster(p.roster, p.rosterName)
   state.selectedLayerId = ''
@@ -712,15 +974,15 @@ export async function loadProject(p: {
 
   let saved = true
   try {
-    await storage.replaceAll([
+    await replaceContent(id, () => [
       ...[...runtime.assetBlobs].map(([id, b]): [string, unknown] => [`asset:${id}`, b]),
       ...[...runtime.photoBlobs].map(([n, b]): [string, unknown] => [`photo:${n}`, b]),
-      ['meta', snapshot()],
     ])
   } catch (e) {
     console.warn('瀏覽器存不下', e)
     saved = false
-    await storage.clearAllStorage().catch(() => {}) // 舊的已經從畫面上換掉，別留下新舊混在一起的存檔
+    // 舊的已經從畫面上換掉，別留下新舊混在一起的存檔
+    await replaceContent(id, () => []).catch(() => {})
   }
   return { bad, saved }
 }

@@ -42,6 +42,8 @@ async function run() {
     unreadAwardSheet: state.unreadAwardSheet,
     assets,
     medalFiles: state.template.medals.map((m) => m.file),
+    okPhotos: state.okPhotos,
+    photoRev: (file) => state.photoFiles.find((f) => f.name === file)?.rev,
     overrides: state.overrides,
     yieldNow: async () => {
       await new Promise((r) => setTimeout(r, 0))
@@ -54,10 +56,18 @@ async function run() {
   issuesState.checked = true
 }
 
+/** 換活動時把上一場的檢查結果丟掉 */
+export function resetIssues() {
+  token++
+  issuesState.list = []
+  issuesState.computing = false
+  issuesState.checked = false
+}
+
 /** 資料有變就（稍等一下）重新檢查；整個程式只呼叫一次 */
 export function startIssueWatcher() {
   watch(
-    () => [state.template, state.rawRows, state.awardRows, state.photoFiles, state.overrides, state.imageVersion, state.idColumn, state.nameColumn, state.unreadAwardSheet],
+    () => [state.template, state.rawRows, state.awardRows, state.photoFiles, state.overrides, state.imageVersion, state.idColumn, state.nameColumn, state.unreadAwardSheet, state.okPhotos, state.eventId],
     () => {
       clearTimeout(timer)
       timer = window.setTimeout(() => void run(), 350)
