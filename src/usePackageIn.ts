@@ -1,7 +1,7 @@
 import { useDialog, useMessage } from 'naive-ui'
-import { isImageName, isZip, openPackage, PackageError, packageRoot, readZipFiles, type FileMap } from './core/packageZip'
+import { isImageName, isPictureName, refused, isZip, openPackage, PackageError, packageRoot, readZipFiles, type FileMap } from './core/packageZip'
 import { guideUrl } from './site'
-import { addPhotoFiles, assignPhoto, currentPerson, loadProject, people, photoMatch, state, track, withBusy, type PhotosAdded } from './store'
+import { addPhotoFiles, assignPhoto, currentPerson, loadProject, people, photoMatch, readTemplateFile, state, track, withBusy, type PhotosAdded } from './store'
 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true } catch { return false }
@@ -34,7 +34,7 @@ export function usePackageIn() {
         const p = await openPackage(files)
         if (eventId !== state.eventId) return null
         const r = await loadProject(p)
-        state.packageProblems = [...p.problems, ...r.bad.map((n) => `「${n}」這張圖壞了，打不開`)]
+        state.packageProblems = [...p.problems, ...r.bad.map((n) => `「${n}」這張圖壞了，打不開，或不是 PNG、JPG、WebP，沒有收`)]
         state.view = 'wall'
         return r
       }))
@@ -71,7 +71,8 @@ export function usePackageIn() {
         return confirmLoad(inside)
       }
       if (packageRoot(files.keys()) !== null) return confirmLoad(files)
-      const imgs = list.filter((f) => isImageName(f.name))
+      const imgs = list.filter((f) => isPictureName(f.name)) // 不收的種類也走下去，才講得出哪張沒收
+      const notTaken = imgs.filter((f) => !isImageName(f.name)).map((f) => f.name)
       if (imgs.length === 1 && state.focus && currentPerson.value) return void givePhoto(currentPerson.value.id, imgs[0])
       if (imgs.length && state.view === 'wall') {
         const r = await addPhotoFiles(imgs)
@@ -80,12 +81,13 @@ export function usePackageIn() {
         if (lost) message.warning(`${lost} 張照片對不到人，請在那個人的圖下面按「選照片」`, { duration: 6000 })
         return
       }
+      if (notTaken.length) return void message.error(refused(notTaken), { duration: 8000, closable: true })
       message.warning(imgs.length ? '圖片請放到左邊對應的框裡' : '這裡要放 AI 做好的整包（zip 檔）', { duration: 5000 })
     } catch (e) { fail(e) }
   }
 
   function reportPhotos(r: PhotosAdded) {
-    if (r.bad.length) message.error(`${r.bad.map((n) => `「${n}」`).join('')}打不開，請換一張${r.count ? '，其他已放入' : ''}`, { duration: 8000, closable: true })
+    if (r.bad.length) message.error(`${r.bad.map((n) => `「${n}」`).join('')}打不開，請換一張${r.count ? '，其他已放入' : ''}。圖片只收 PNG、JPG、WebP`, { duration: 8000, closable: true })
     else if (r.count) message.success(`已放入 ${r.count} 張照片`)
     else message.warning('沒有找到圖片檔，照片請用 PNG、WebP 或 JPG')
     if (r.same.total) message.warning(`${r.same.total} 張照片同名（${r.same.names.join('、')}），只用最後一張`, { duration: 8000, closable: true })
@@ -93,13 +95,34 @@ export function usePackageIn() {
   }
   const warnSpace = () => message.warning('瀏覽器空間不夠，關掉分頁前請先下載', { duration: 10000, closable: true })
 
+  /** 載入模板檔（上方選單和首頁共用）：整份檢查過才問要不要換 */
+  async function loadTemplateFile(f: File) {
+    const fail = (e: unknown) => message.error((e as Error).message, { duration: 8000, closable: true })
+    try {
+      const apply = await track(withBusy('正在檢查模板檔…', async () => readTemplateFile(await f.text())))
+      const go = async () => {
+        try { await withBusy('正在載入模板檔…', apply); message.success('已載入模板檔') } catch (e) { fail(e) }
+      }
+      if (!state.template.layers.length && !state.template.medals.length) return await go()
+      asking?.destroy()
+      // 亮起來的是安全的那顆
+      asking = dialog.warning({
+        title: '換成這個模板檔？',
+        content: '這一場的版型、獎牌圖和單人微調都會換掉，無法復原。名單和照片不變。想留著現在的版型，先按「下載模板檔」。',
+        positiveText: '先不要',
+        negativeText: '換掉',
+        onNegativeClick: () => { void go() },
+      })
+    } catch (e) { fail(e) }
+  }
+
   /** 替某個人選照片 */
   async function givePhoto(personId: string, f: File | undefined) {
     if (!f) return
-    if (!isImageName(f.name)) return void message.error('照片請用 PNG、WebP 或 JPG')
+    if (!isImageName(f.name)) return void message.error(refused([f.name]))
     try { if (!(await assignPhoto(personId, f)).saved) warnSpace() } catch (e) { console.error(e); message.error('這張照片打不開，請換一張') }
   }
 
   const takeList = (list: FileList | File[]) => takeFiles(new Map([...list].map((f) => [f.name, f])))
-  return { takeFiles, takeList, copyForAi, givePhoto, reportPhotos }
+  return { takeFiles, takeList, copyForAi, givePhoto, reportPhotos, loadTemplateFile }
 }

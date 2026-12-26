@@ -1,7 +1,7 @@
 /** 讀 AI 準備的整包：zip 或解開後的資料夾都可以 → 版型、名單、照片、獎牌圖。 */
 import { unzip } from 'fflate'
 import { parsePackage } from './package'
-import { readRosterFile, type ParsedRoster } from './roster'
+import { readRosterFile, RosterError, type ParsedRoster } from './roster'
 import type { Template } from './types'
 
 /** 路徑 → 檔案 */
@@ -15,6 +15,9 @@ export class PackageError extends Error {
 const IMAGE = /\.(png|webp|jpe?g)$/i
 const mimeOf = (n: string) => (/\.jpe?g$/i.test(n) ? 'image/jpeg' : /\.webp$/i.test(n) ? 'image/webp' : /\.png$/i.test(n) ? 'image/png' : '')
 export const isImageName = (n: string) => IMAGE.test(n)
+/** 看起來是圖（包含網站不收的種類） */
+export const isPictureName = (n: string) => IMAGE.test(n) || /\.(svg|gif|bmp|tiff?|heic|heif|avif|ico|psd|ai)$/i.test(n)
+export const refused = (names: string[]) => `${names.map((n) => `「${n}」`).join('')}沒有收：圖片只收 PNG、JPG、WebP`
 export const isZip = (f: File) => /\.zip$/i.test(f.name) || f.type === 'application/zip'
 const MAX_BYTES = 2 * 1024 ** 3 // 解開後的上限，再大瀏覽器會撐不住
 const baseName = (p: string) => p.split('/').pop()!
@@ -84,13 +87,18 @@ export async function openPackage(all: FileMap): Promise<OpenedPackage> {
   if (!list) throw new PackageError('整包裡沒有名單。', '網站說這包裡沒有 list.xlsx。請照說明書「第 3 步」補上名單再打包一次。')
   let roster: ParsedRoster
   try { roster = await readRosterFile(files.get(list)!) }
-  catch { throw new PackageError('整包裡的名單打不開。', '網站讀不出 list.xlsx。請重新產生名單再打包一次。') }
+  catch (e) {
+    if (e instanceof RosterError) throw new PackageError(`${e.message}。`, `網站說：${e.message}。請照說明書「第 3 步」整理名單再打包一次。`)
+    throw new PackageError('整包裡的名單打不開。', '網站讀不出 list.xlsx。請重新產生名單再打包一次。')
+  }
   if (!roster.rows.length) throw new PackageError('整包裡的名單是空的。', '網站說 list.xlsx 的第一張工作表沒有人。請照說明書「第 3 步」補上名單再打包一次。')
 
   let parsed: ReturnType<typeof parsePackage>
   try { parsed = parsePackage(json, [...files.keys()], roster.headers) }
   catch (e) { throw new PackageError(`${(e as Error).message}。`, `網站說：${(e as Error).message}。請照說明書「第 4 步：打包」檢查 template.json。`) }
 
+  const skipped = [...files.keys()].filter((n) => /^(photos|medals)\//.test(n) && isPictureName(n) && !isImageName(n)).map(baseName)
+  if (skipped.length) parsed.problems.push(refused(skipped))
   const under = (dir: string) => [...files].filter(([n]) => n.startsWith(dir) && isImageName(n)).map(([, f]) => f)
   const photos = under('photos/'), medals = under('medals/')
   const same = (list: File[], what: string) => [...new Set(list.map((f) => f.name).filter((n, i, a) => a.indexOf(n) !== i))].map((n) => `${what}「${n}」有好幾張同名，只會用其中一張`)

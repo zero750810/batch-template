@@ -1,8 +1,20 @@
 import type { ImageInfo } from './render'
 
-/** 把圖片檔解成可以畫上畫布的物件（解一次、重複使用） */
+/** 看檔案內容判斷是不是 PNG、JPG、WebP（副檔名和宣告的種類都可能是假的）。不是就回 null */
+export async function imageType(blob: Blob): Promise<string | null> {
+  const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  const at = (i: number, sig: string) => [...sig].every((c, k) => b[i + k] === c.charCodeAt(0))
+  if (at(0, '\x89PNG')) return 'image/png'
+  if (at(0, '\xff\xd8\xff')) return 'image/jpeg'
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp'
+  return null
+}
+
+/** 把圖片檔解成可以畫上畫布的物件（解一次、重複使用）。所有圖都從這裡進來，只收 PNG、JPG、WebP */
 export async function decodeImage(blob: Blob): Promise<ImageInfo> {
-  const url = URL.createObjectURL(blob)
+  const type = await imageType(blob)
+  if (!type) throw new Error('圖片只收 PNG、JPG、WebP')
+  const url = URL.createObjectURL(blob.type === type ? blob : new Blob([blob], { type }))
   try {
     const img = new Image()
     img.src = url

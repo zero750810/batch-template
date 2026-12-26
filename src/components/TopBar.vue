@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { NDropdown, NSelect, NSwitch, useDialog, useMessage } from 'naive-ui'
 import { issueCount, issuesState } from '../issuesStore'
 import { usePackageIn } from '../usePackageIn'
-import { editTemplate, resetOverrides, showWall, withBusy, clearEvent, leaveEvent, track, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
+import { editTemplate, resetOverrides, showWall, clearEvent, leaveEvent, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateToFile } from '../store'
 import Icon from './Icon.vue'
 
 defineProps<{ home: boolean; picking: boolean }>()
@@ -12,7 +12,7 @@ const message = useMessage()
 const dialog = useDialog()
 const fileInput = ref<HTMLInputElement>()
 const packInput = ref<HTMLInputElement>()
-const { takeList, givePhoto } = usePackageIn()
+const { takeList, givePhoto, loadTemplateFile } = usePackageIn()
 const photoInput = ref<HTMLInputElement>()
 function onPhoto(e: Event) {
   const el = e.target as HTMLInputElement
@@ -92,12 +92,7 @@ async function onTemplateFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
-  try {
-    await track(withBusy('正在載入模板檔…', async () => templateFromFile(await f.text())))
-    message.success('已載入模板檔')
-  } catch (err) {
-    message.error((err as Error).message)
-  }
+  await loadTemplateFile(f)
 }
 function restart() {
   dialog.warning({

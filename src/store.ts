@@ -2,7 +2,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import { imageHasOpaqueEdges } from './core/alpha'
 import { boxToOverride, effectiveBox, type Box } from './core/box'
 import { newLayer, uid } from './core/defaults'
-import { blobToDataUrl, dataUrlToBlob, decodeImage } from './core/images'
+import { blobToDataUrl, dataUrlToBlob, decodeImage, imageType } from './core/images'
+import { isPictureName, refused } from './core/packageZip'
+import { isTemplate } from './core/validate'
 import { matchMedals, normalizeMedalName, stemOf } from './core/medalmatch'
 import { matchPhotos, PHOTO_COLUMN, photosToReplace } from './core/photos'
 import { okPhotoKey } from './core/issues'
@@ -276,22 +278,22 @@ async function storeAsset(at: ReturnType<typeof here>, file: Blob, name: string)
 
 // ---------- 獎牌圖庫 ----------
 /** 放進一批獎牌圖；同檔名會取代舊的。回傳實際放入的張數 */
-export async function addMedalFiles(files: File[]): Promise<number> {
-  const imgs = files.filter((f) => /^image\/(png|webp|jpeg)$/.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name))
+export async function addMedalFiles(files: File[]): Promise<{ count: number; bad: string[] }> {
+  const imgs = files.filter((f) => /^image\//.test(f.type) || isPictureName(f.name))
+  const bad: string[] = []
   const at = here()
   return track(withBusy('正在放入獎牌圖…', async () => {
     let n = 0
     for (const f of imgs) {
       if (at.gone()) break
       try {
-        const old = state.template.medals.find((m) => m.file === f.name)
-        if (old) await removeMedal(f.name)
-        const id = await storeAsset(at, f, f.name)
+        const id = await storeAsset(at, f, f.name) // 新的讀得進來才動舊的
+        if (state.template.medals.some((m) => m.file === f.name)) await removeMedal(f.name)
         state.template.medals.push({ id, file: f.name })
         n++
-      } catch (e) { console.warn('獎牌圖讀不進來', f.name, e) }
+      } catch (e) { console.warn('獎牌圖讀不進來', f.name, e); bad.push(f.name) }
     }
-    return n
+    return { count: n, bad }
   }))
 }
 
@@ -342,7 +344,8 @@ export function addImageLayerFromFile(file: File) {
 }
 async function newImageLayer(file: File) {
   const layerId = addLayer('image').id
-  const id = await addAssetFile(file, file.name)
+  let id: string
+  try { id = await addAssetFile(file, file.name) } catch (e) { removeLayer(layerId); throw e } // 不留一個空框
   const l = imageLayer(layerId)
   if (!l) return
   const info = runtime.assetImages.get(id)!
@@ -590,8 +593,10 @@ export function templateToFile(): Promise<string> {
   return track(buildTemplateFile())
 }
 async function buildTemplateFile(): Promise<string> {
+  // 只帶正在用的圖（圖層和獎牌圖庫）；換掉的舊底圖不給出去
+  const used = new Set([...state.template.medals.map((m) => m.id), ...state.template.layers.map((l) => (l.type === 'image' ? l.assetId : null))])
   const assetsOut = []
-  for (const a of state.template.assets) {
+  for (const a of state.template.assets.filter((a) => used.has(a.id))) {
     const blob = runtime.assetBlobs.get(a.id)
     if (blob) assetsOut.push({ ...a, data: await blobToDataUrl(blob) })
   }
@@ -603,21 +608,28 @@ async function buildTemplateFile(): Promise<string> {
   return JSON.stringify({ app: FILE_APP, version: 1, template: { ...JSON.parse(JSON.stringify(state.template)), assets: assetsOut, fonts: fontsOut } })
 }
 
-export function templateFromFile(text: string): Promise<void> {
-  return track(loadTemplate(here(), text))
+/**
+ * 先把模板檔整份檢查、解開，有問題就丟錯（原本的版型完全沒動）。
+ * 回傳「真的換上去」的動作，讓畫面可以先問人。
+ */
+export function readTemplateFile(text: string): Promise<() => Promise<void>> {
+  return track(checkTemplate(here(), text))
 }
-async function loadTemplate(at: ReturnType<typeof here>, text: string) {
+async function checkTemplate(at: ReturnType<typeof here>, text: string) {
   let obj: any
   try { obj = JSON.parse(text) } catch { throw new Error('這個檔案不是模板檔') }
-  if (obj?.app !== FILE_APP || !obj.template?.layers) throw new Error('這個檔案不是模板檔')
+  if (obj?.app !== FILE_APP || !obj.template) throw new Error('這個檔案不是模板檔')
   const t = obj.template
+  if (!isTemplate(t)) throw new Error('這個模板檔的內容不完整或壞了，沒有載入，你原本的模板沒有變')
   // 先把新檔的圖片與字型全部解開、確認沒問題，才去動舊模板；中途壞掉就原樣保留舊的
   const next: Template = { width: t.width, height: t.height, layers: t.layers, assets: [], fonts: [], medals: Array.isArray(t.medals) ? t.medals : [] }
   const newAssets: { id: string; blob: Blob; info: ImageInfo }[] = []
   const newFonts: { meta: FontMeta; blob: Blob; face: FontFace }[] = []
+  const notImage: string[] = []
   try {
     for (const a of t.assets ?? []) {
       const blob = dataUrlToBlob(a.data)
+      if (!(await imageType(blob))) { notImage.push(a.name); continue }
       newAssets.push({ id: a.id, blob, info: await decodeImage(blob) })
       next.assets.push({ id: a.id, name: a.name, mime: a.mime })
     }
@@ -631,6 +643,11 @@ async function loadTemplate(at: ReturnType<typeof here>, text: string) {
   } catch {
     throw new Error('模板檔裡有圖片或字型壞掉了，沒有載入，你原本的模板沒有變')
   }
+  if (notImage.length) throw new Error(`模板檔裡的${refused(notImage)}。整個檔案沒有載入，你原本的模板沒有變`)
+  return () => track(applyTemplate(at, next, newAssets, newFonts))
+}
+
+async function applyTemplate(at: ReturnType<typeof here>, next: Template, newAssets: { id: string; blob: Blob; info: ImageInfo }[], newFonts: { meta: FontMeta; blob: Blob; face: FontFace }[]) {
   at.check()
   await clearTemplateBlobs(at)
   at.check()
