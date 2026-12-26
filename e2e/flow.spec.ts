@@ -116,7 +116,7 @@ test('圖層：新增、隱藏、鎖定、排序、刪除；文字樣式', async
   const font = 'node_modules/@fontsource/noto-sans-tc/files/noto-sans-tc-119-400-normal.woff2'
   await page.getByTestId('font-input').setInputFiles(font)
   await expect.poll(() => bt(page, 's.template.fonts.length')).toBe(1)
-  expect(await bt(page, 's.template.layers.at(-1).style.fontFamily')).toContain('上傳字型')
+  await expect.poll(() => bt(page, 's.template.layers.at(-1).style.fontFamily')).toContain('上傳字型') // 字型清單先進來、套到文字上晚一步
   // 刪除（有確認）
   await page.getByTestId('layer-delete').click()
   await page.getByRole('dialog').getByRole('button', { name: '刪除' }).click()
