@@ -65,8 +65,27 @@ export function watchExternalRequests(page: Page): string[] {
   return external
 }
 
+/** 打開網頁後先過「這次是哪一場活動」：有舊的就接著做第一場，沒有就開一場 */
+export async function enterEvent(page: Page, name = '測試活動') {
+  const home = page.getByTestId('event-home')
+  await expect(home.or(page.getByTestId('event-current'))).toBeVisible()
+  if (await home.count()) {
+    if (await page.getByTestId('event-open').count()) await page.getByTestId('event-open').first().click()
+    else {
+      await page.getByTestId('event-name').fill(name)
+      await page.getByTestId('event-create').click()
+    }
+  }
+  await page.waitForFunction(() => { const s = (window as any).__bt?.state; return !!s?.eventName && !s.busy })
+}
+
+export async function openApp(page: Page, url = '/') {
+  await page.goto(url)
+  await enterEvent(page)
+}
+
 export async function loadDemoViaUi(page: Page) {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('load-demo').click()
   await expect(page.getByTestId('welcome')).toHaveCount(0, { timeout: 60_000 })
   await expect(page.getByTestId('issues-btn')).toContainText(/沒有問題|個問題/, { timeout: 30_000 })

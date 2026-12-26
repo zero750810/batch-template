@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { NColorPicker, NSelect, NSwitch, useMessage } from 'naive-ui'
 import { BUILTIN_FONTS, type TextStyle } from '../core/types'
 import { addFont, state } from '../store'
@@ -22,6 +22,7 @@ async function onFont(e: Event) {
   if (!f) return
   try {
     const m = await addFont(f)
+    await nextTick() // 存字型的期間版型可能整個換新，等 st 換成新的那份
     props.st.fontFamily = m.family
     message.success(`已加入字型「${f.name}」`)
   } catch {

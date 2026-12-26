@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
 import * as fs from 'node:fs'
-import { loadDemoViaUi, makePng, readZip, watchExternalRequests, xlsxBuffer } from './helpers'
+import { loadDemoViaUi, makePng, readZip, watchExternalRequests, xlsxBuffer, enterEvent, openApp } from './helpers'
 
 const bt = (page: Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
 const solid = (w: number, h: number, c: [number, number, number]) => makePng(w, h, () => [...c, 255])
@@ -34,7 +34,7 @@ const cards = (page: Page) => page.locator('[data-person]').evaluateAll((els) =>
 
 test('首頁放整包 → 縮圖牆 → 直接補照片 → 下載；全程沒有對外請求', async ({ page }) => {
   const external = watchExternalRequests(page)
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(pack())
   await expect(page.getByTestId('wall')).toBeVisible()
   await expect(page.getByTestId('wall-status')).toContainText('2 張要處理')
@@ -60,6 +60,7 @@ test('首頁放整包 → 縮圖牆 → 直接補照片 → 下載；全程沒�
   // 重新整理還在原來的地方
   await page.waitForTimeout(600)
   await page.reload()
+  await enterEvent(page)
   await expect(page.getByTestId('wall')).toBeVisible()
   await expect(page.locator('[data-person] img')).toHaveCount(3)
 
@@ -75,6 +76,7 @@ test('首頁放整包 → 縮圖牆 → 直接補照片 → 下載；全程沒�
   expect(await bt(page, 'Object.keys(s.overrides)')).toEqual(['001'])
   await page.waitForTimeout(600)
   await page.reload() // 重新整理回到全部，調過的位置還在
+  await enterEvent(page)
   await expect(page.getByTestId('wall')).toBeVisible()
   expect(await bt(page, 'Object.keys(s.overrides)')).toEqual(['001'])
   await page.getByTestId('card-001').getByRole('button', { name: '放大 甲' }).click()
@@ -113,7 +115,7 @@ test('已經有內容：先確認才換；壞掉的包不會動到原本的東�
 })
 
 test('少圖、壞圖：其他照樣放得進來，並列出少了什麼', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(pack({ '整包/layers/bg.png': null, '整包/photos/a.png': Buffer.from('壞的'), '整包/medals/銀獎.png': null }))
   await expect(page.getByTestId('package-problems')).toContainText('「背景」要用的圖不在整包裡')
   await expect(page.getByTestId('package-problems')).toContainText('「a.png」這張圖壞了')
@@ -122,7 +124,7 @@ test('少圖、壞圖：其他照樣放得進來，並列出少了什麼', async
 })
 
 test('拖到畫面任何地方都可以；縮圖牆上拖照片，用姓名對到人', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome').waitFor()
   const drop = (name: string, type: string, b: Buffer) => page.evaluate(({ name, type, b64 }) => {
     const dt = new DataTransfer()
@@ -144,7 +146,7 @@ test('不執行網頁程式也讀得到說明書', async ({ request, browser }) 
   }
   const ctx = await browser.newContext()
   const page = await ctx.newPage()
-  await page.goto('http://localhost:4173/')
+  await openApp(page, 'http://localhost:4173/')
   await expect(page.getByTestId('welcome')).toBeVisible()
   await expect(page.locator('#ai-guide')).toHaveCount(0)
   await ctx.close()
@@ -158,7 +160,7 @@ const pickPhoto = async (page: Page, id: string, name: string, c: [number, numbe
 const photoOf = (page: Page) => bt(page, "Object.fromEntries(window.__bt.people.value.map((p) => [p.id, p.fields['照片檔名']]))")
 
 test('換照片只動那個人：共用同一張、編號互為開頭、編號重複', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   const list = xlsxBuffer([['編號', '姓名', '照片檔名'], ['1', '甲', 'a.png'], ['1-2', '乙', 'a.png'], ['3', '丙', 'c.png'], ['3', '丁', 'c.png']], [['編號', '獎項'], ['1', '金獎'], ['3', '銀獎']])
   await page.getByTestId('welcome-package-input').setInputFiles(pack({ '整包/list.xlsx': list }))
   await expect(page.getByTestId('card-3(2)')).toContainText('編號重複')
@@ -178,12 +180,13 @@ test('換照片只動那個人：共用同一張、編號互為開頭、編號�
 })
 
 test('換過照片、舊檔已移除，重新匯入同一份名單仍是新照片', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   const p = pack()
   await page.getByTestId('welcome-package-input').setInputFiles(p)
   await pickPhoto(page, '001', 'x.png', [1, 1, 1])
   await expect.poll(() => bt(page, 's.photoFiles.map(f => f.name).sort()')).toEqual(['001-甲.png', 'c.png'])
   await page.reload() // 換完馬上重新整理也不會不見
+  await enterEvent(page)
   await expect(page.getByTestId('photo-001')).toHaveText('換照片')
   await page.getByTestId('step-2').click()
   await page.locator('input[accept*=".csv"]').setInputFiles({ name: 'list.xlsx', mimeType: '', buffer: xlsxBuffer([['編號', '姓名', '照片檔名'], ['001', '甲', 'a.png'], ['002', '乙', '']], [['編號', '獎項'], ['001', '金獎']]) })
@@ -192,7 +195,7 @@ test('換過照片、舊檔已移除，重新匯入同一份名單仍是新照�
 })
 
 test('只放了照片也會先問；連放兩包只問一次，以後放的為準；一批照片有一張壞的不影響其他', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
   await page.evaluate(() => (window as any).__bt.state.photoFiles.push({ name: 'z.png', size: 1, width: 1, height: 1, opaque: false }))
   const input = page.getByTestId('package-input')
@@ -224,7 +227,7 @@ const exported = async (page: Page) => {
 }
 
 test('同一份資料從三個入口進來（整包、重新整理讀存檔、模板檔＋名單照片），版型、名單、成品都一樣', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(pack())
   await expect(page.getByTestId('wall')).toBeVisible()
   const data = await snapshot(page)
@@ -233,6 +236,7 @@ test('同一份資料從三個入口進來（整包、重新整理讀存檔、�
 
   await page.waitForTimeout(600)
   await page.reload()
+  await enterEvent(page)
   await expect(page.getByTestId('wall')).toBeVisible()
   expect(await snapshot(page), '重新整理後').toEqual(data)
   expect(await exported(page), '重新整理後的成品').toEqual(images)
@@ -268,7 +272,7 @@ const reachable = async (page: Page, id: string) => {
 
 test('手機寬度 375×812：放整包 → 看到每個人的圖 → 匯出，每一步主要按鈕在畫面內', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/')
+  await openApp(page)
   await expect(page.getByTestId('welcome')).toBeVisible()
   await reachable(page, 'copy-prompt')
   await page.getByTestId('welcome-package-input').setInputFiles(pack())

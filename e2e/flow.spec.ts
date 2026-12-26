@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loadDemoViaUi, makePng, readZip, stageBox, watchExternalRequests, webpSize, xlsxBuffer } from './helpers'
+import { loadDemoViaUi, makePng, readZip, stageBox, watchExternalRequests, webpSize, xlsxBuffer, enterEvent, openApp } from './helpers'
 import * as fs from 'node:fs'
 
 const bt = (page: import('@playwright/test').Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
@@ -10,7 +10,7 @@ test('主流程：載入示範 → 換人 → 單人微調 → 匯出 zip；全�
   page.on('pageerror', (e) => errors.push(e.message))
 
   // 首頁：請 AI 準備 → 把整包放進來
-  await page.goto('/')
+  await openApp(page)
   await expect(page.getByTestId('ai-prompt')).toContainText('/ai')
   await expect(page.getByTestId('welcome')).toContainText('把整包放進來')
   await page.getByTestId('load-demo').click()
@@ -166,7 +166,7 @@ test('自動存檔：重新整理不遺失；模板檔下載與載入；清除�
   await page.evaluate(() => { const s = (window as any).__bt.state; s.currentPersonId = '003'; s.overrides['003'] = { l_photo: { dx: 10, dy: 20, scale: 1.1 } } })
   await page.waitForTimeout(1200) // 等自動存檔
   await page.reload()
-  await page.waitForFunction(() => (window as any).__bt?.state.ready)
+  await enterEvent(page)
   await expect(page.getByTestId('issues-btn')).toContainText(/沒有問題|個問題/, { timeout: 30_000 })
   await expect(page.getByTestId('welcome')).toHaveCount(0)
   expect(await bt(page, 's.currentPersonId')).toBe('003')
@@ -191,7 +191,7 @@ test('自動存檔：重新整理不遺失；模板檔下載與載入；清除�
   await page.getByRole('button', { name: '清除全部' }).click()
   await expect(page.getByTestId('welcome')).toBeVisible()
   await page.reload()
-  await page.waitForFunction(() => (window as any).__bt?.state.ready)
+  await enterEvent(page)
   await expect(page.getByTestId('welcome')).toBeVisible() // 清掉後重新整理不會復活
 
   // 載入模板檔
@@ -223,7 +223,7 @@ test('瀏覽器不支援 WebP 時提示並改用 JPG，匯出的檔案是 JPG', 
 })
 
 test('匯出可以取消', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').waitFor()
   await page.evaluate(() => (window as any).__bt.loadDemo({ count: 60 }))
   await page.getByTestId('open-export').click()
@@ -250,7 +250,7 @@ test('外行路線：不載入示範，從空白用自己的圖和名單做到�
   const person = (c: number[]) => makePng(450, 600, (x) => (x < 75 || x > 375 ? [0, 0, 0, 0] : [c[0], c[1], c[2], 255]))
   const BG = [20, 40, 90], RED = [210, 30, 30], PINK = [220, 40, 200], GREEN = [20, 220, 40], WHITE = [255, 255, 255]
 
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
   // 版面改成自己要的大小
   for (const [id, v] of [['canvas-w', '600'], ['canvas-h', '900']]) {
@@ -287,8 +287,7 @@ test('沒有東西可存時不攔著人離開：剛開、剛開始沒改、改�
   const open = async () => {
     const page = await context.newPage()
     page.on('dialog', (d) => { dialogs.push(d.type()); void d.accept() })
-    await page.goto('/')
-    await page.waitForFunction(() => (window as any).__bt?.state.ready)
+    await openApp(page)
     return page
   }
   const close = async (page: import('@playwright/test').Page) => {

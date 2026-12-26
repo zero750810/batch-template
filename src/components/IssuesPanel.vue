@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { ISSUE_LABEL, NOTICE_KINDS, type Issue } from '../core/issues'
 import { issuesState } from '../issuesStore'
-import { gotoPerson, people, state } from '../store'
+import { confirmPhoto, gotoPerson, people, state } from '../store'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ export: [] }>()
@@ -15,6 +15,7 @@ const groups = computed(() => group(issuesState.list.filter((i) => !NOTICE_KINDS
 const notices = computed(() => group(issuesState.list.filter((i) => NOTICE_KINDS.includes(i.kind))))
 
 function jump(i: Issue) {
+  if (i.kind === 'noAwards') state.tab = 'data'
   if (i.personId) gotoPerson(i.personId)
   if (i.layerId) state.selectedLayerId = i.layerId
 }
@@ -40,6 +41,7 @@ function jump(i: Issue) {
               <div class="truncate text-[13px] font-bold">{{ i.title }}</div>
               <div class="mt-0.5 text-[12px] leading-snug text-muted">{{ i.detail }}</div>
             </button>
+            <button v-if="i.kind === 'wrongName'" class="btn btn-sm mt-1" data-testid="photo-ok" @click="confirmPhoto(i.personId!)"><Icon name="check" :size="13" />照片沒錯</button>
           </li>
         </ul>
       </section>

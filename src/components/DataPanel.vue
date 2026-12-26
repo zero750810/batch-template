@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
 import { demoMedalZip } from '../core/demo-medals'
 import { normalizeMedalName, stemOf } from '../core/medalmatch'
-import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, setIdColumn, state } from '../store'
+import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, rosterSheetName, setAwardPick, setIdColumn, state } from '../store'
+import { defaultAwardPick, headersOf } from '../core/roster'
 import { usePackageIn } from '../usePackageIn'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
@@ -15,6 +16,14 @@ const personOf = (file: string) => people.value.filter((p) => photoMatch.value.b
 const matchedCount = computed(() => Object.keys(photoMatch.value.byPerson).length)
 const awardCount = computed(() => people.value.reduce((n, p) => n + p.awards.length, 0))
 const photoMetaOf = (name: string) => state.photoFiles.find((f) => f.name === name)
+
+// 讀不到獎項時當場選；選過之後留著，方便改
+const hasMedalArea = computed(() => state.template.layers.some((l) => l.type === 'medal') || state.template.medals.length > 0)
+const askAwards = computed(() => state.sheets.length > 0 && (!!state.awardPick || !!state.unreadAwardSheet || (!awardCount.value && hasMedalArea.value)))
+const awardSheet = computed(() => state.awardPick?.sheet ?? (state.unreadAwardSheet || null))
+const sheetOptions = computed(() => state.sheets.map((s) => ({ label: s.name, value: s.name })))
+const awardColOptions = computed(() => headersOf(state.sheets.find((s) => s.name === awardSheet.value)).map((h) => ({ label: h, value: h })))
+const shownPick = computed(() => state.awardPick ?? (awardSheet.value ? defaultAwardPick(state.sheets, awardSheet.value) : null))
 
 function place(h: string) {
   addBoundText(h)
@@ -87,6 +96,15 @@ async function downloadDemoMedals() {
         <div><span class="field-label">哪一欄是編號</span><n-select size="small" :options="colOptions" :value="state.idColumn" clearable placeholder="沒有（用列號）" @update:value="setIdColumn" /></div>
         <div><span class="field-label">哪一欄是姓名</span><n-select size="small" :options="colOptions" :value="state.nameColumn" @update:value="(v: string | null) => (state.nameColumn = v)" /></div>
       </div>
+      <div v-if="askAwards" class="mt-3 rounded-md p-2" :class="awardCount ? 'bg-[#f7f3e8]' : 'bg-[#fbe4dc]'" data-testid="award-pick">
+        <div class="text-[12px] font-bold">{{ awardCount ? '獎項從哪裡讀' : '沒有讀到獎項，請指一下在哪裡' }}</div>
+        <div class="mt-1.5"><span class="field-label">獎項在哪一張工作表</span><n-select size="small" :options="sheetOptions" :value="awardSheet" placeholder="選工作表" data-testid="award-sheet" @update:value="(v: string) => setAwardPick({ sheet: v })" /></div>
+        <div v-if="awardSheet" class="mt-2 grid grid-cols-2 gap-2">
+          <div v-if="awardSheet !== rosterSheetName"><span class="field-label">哪一欄是編號</span><n-select size="small" :options="awardColOptions" :value="shownPick?.idColumn ?? null" placeholder="選一欄" data-testid="award-id" @update:value="(v: string) => setAwardPick({ idColumn: v })" /></div>
+          <div><span class="field-label">哪一欄是獎項</span><n-select size="small" :options="awardColOptions" :value="state.awardPick?.column ?? null" placeholder="選一欄" data-testid="award-column" @update:value="(v: string) => setAwardPick({ column: v })" /></div>
+        </div>
+      </div>
+      <p v-else-if="!state.sheets.length && !awardCount && hasMedalArea" class="mt-2 text-[12px] text-muted">要指定獎項欄位，請把名單再放一次。</p>
       <div class="mt-3 text-[12px] text-muted">按「放到畫面」就會新增一個顯示這一欄的文字：</div>
       <ul class="mt-1 space-y-1">
         <li v-for="h in state.headers" :key="h" class="flex items-center gap-2 rounded-md bg-[#f7f3e8] px-2 py-1">

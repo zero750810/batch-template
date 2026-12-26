@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMessage } from 'naive-ui'
 import { loadDemo } from '../core/demo'
-import { startIssueWatcher } from '../issuesStore'
+import { resetIssues, startIssueWatcher } from '../issuesStore'
 import { readDropped } from '../core/packageZip'
 import { usePackageIn } from '../usePackageIn'
-import { assetInfo, assets, people, restore, startAutosave, state } from '../store'
+import { assetInfo, assets, people, refreshEvents, startAutosave, state } from '../store'
+import EventHome from './EventHome.vue'
 import EditorCanvas from './EditorCanvas.vue'
 import ExportDialog from './ExportDialog.vue'
 import DataPanel from './DataPanel.vue'
@@ -20,8 +22,12 @@ import { issueCount } from '../issuesStore'
 const showExport = ref(false)
 const blank = ref(false)
 const { takeFiles } = usePackageIn()
+const message = useMessage()
+/** 還在「這次是哪一場活動」 */
+const picking = computed(() => state.eventId === null)
+watch(() => state.eventId, () => { resetIssues(); blank.value = false; showExport.value = false })
 // 首頁只留要做的事，編輯用的面板和按鈕先不出現
-const home = computed(() => state.ready && !blank.value && !state.template.layers.length && !people.value.length)
+const home = computed(() => state.ready && !picking.value && !blank.value && !state.template.layers.length && !people.value.length)
 
 // 檔案拖到畫面任何地方都接得住（各個框自己處理掉的除外），也避免瀏覽器直接把檔案打開
 const dragging = ref(false)
@@ -38,6 +44,7 @@ function onDrop(e: DragEvent) {
   dragging.value = false
   if (e.defaultPrevented || !hasFiles(e)) return
   e.preventDefault()
+  if (picking.value) return void message.warning('請先選這次是哪一場活動，再把檔案放進來')
   readDropped(e.dataTransfer!).then(takeFiles, (err) => { console.error(err) })
 }
 onBeforeUnmount(() => { window.removeEventListener('dragover', onDragOver); window.removeEventListener('drop', onDrop) })
@@ -45,9 +52,9 @@ onBeforeUnmount(() => { window.removeEventListener('dragover', onDragOver); wind
 onMounted(async () => {
   window.addEventListener('dragover', onDragOver)
   window.addEventListener('drop', onDrop)
-  await restore()
   startAutosave()
   startIssueWatcher()
+  try { await refreshEvents() } catch (e) { console.warn('讀不到瀏覽器裡的活動', e); state.notice = '這個瀏覽器讀不到存著的活動，請重新整理再試。' }
   state.ready = true
   // 給自動化測試用的入口（只讀狀態與載入示範），一般使用不會碰到
   ;(window as unknown as Record<string, unknown>).__bt = { state, loadDemo, people, assetInfo, assets }
@@ -62,8 +69,10 @@ const tabs = [
 
 <template>
   <div class="flex h-full flex-col">
-    <TopBar :home="home" @export="showExport = true" />
-    <div class="flex min-h-0 flex-1">
+    <TopBar :home="home" :picking="picking" @export="showExport = true" />
+    <p v-if="state.saveFailed && !picking" role="alert" class="shrink-0 border-b border-line bg-[#ffe3d8] px-4 py-2 text-[13px] font-bold text-[#7a2410]" data-testid="save-failed">剛剛的變動沒有存到這台電腦（瀏覽器空間不夠或存不進去），現在關掉分頁會不見。請先用「匯出全部」或「下載模板檔」留一份。</p>
+    <div v-if="picking" class="min-h-0 flex-1"><EventHome v-if="state.ready" /></div>
+    <div v-else class="flex min-h-0 flex-1">
       <aside v-if="state.view === 'edit'" v-show="!home && !state.focus" :inert="!!state.busy" class="flex w-[300px] shrink-0 flex-col border-r border-line bg-panel">
         <div class="flex border-b border-line">
           <button v-for="t in tabs" :key="t.key" class="relative flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[13px] transition" :class="state.tab === t.key ? 'font-bold text-ink' : 'text-muted hover:text-ink'" :data-testid="`tab-${t.key}`" @click="state.tab = t.key">

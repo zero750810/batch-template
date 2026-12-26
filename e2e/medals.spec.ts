@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import * as fs from 'node:fs'
-import { loadDemoViaUi, makePng, readZip, xlsxBuffer } from './helpers'
+import { loadDemoViaUi, makePng, readZip, xlsxBuffer, enterEvent, openApp } from './helpers'
 
 const bt = (page: Page, expr: string) => page.evaluate(`(() => { const s = window.__bt.state; return ${expr} })()`)
 const OUT = 'docs/screenshots'
@@ -66,7 +66,7 @@ test('獎牌圖庫：放圖 → 依名稱對應 → 缺圖有問題與備用文�
   // 重新整理：圖庫還在
   await page.waitForTimeout(1200)
   await page.reload()
-  await page.waitForFunction(() => (window as any).__bt?.state.ready)
+  await enterEvent(page)
   await expect.poll(() => bt(page, 's.template.medals.length')).toBe(3)
   expect(await bt(page, 'window.__bt.assets.medal("甲獎") != null')).toBe(true)
 
@@ -109,7 +109,7 @@ test('示範資料走獎牌圖庫：每種獎項都有圖、沒有缺圖問題�
 })
 
 test('下載示範獎牌圖：zip 裡的檔名就是獎項名稱', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').click()
   await page.getByTestId('tab-data').click()
   await page.getByText('獎牌圖檔名怎麼取才對得上？').click()

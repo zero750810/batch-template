@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { NModal, NProgress, NSlider } from 'naive-ui'
 import { exportZip, supportsWebp, type ExportFormat } from '../core/export'
 import { issueCount } from '../issuesStore'
-import { assets, people, state } from '../store'
+import { exportSnapshot, people, state } from '../store'
 import Icon from './Icon.vue'
 
 const show = defineModel<boolean>('show', { required: true })
@@ -43,17 +43,15 @@ async function start() {
   phase.value = 'running'
   cancelled = false
   done.value = 0
-  total.value = people.value.length
+  const snap = exportSnapshot() // 按下去這一刻的內容
+  total.value = snap.people.length
   zipBlob.value = null
   const t0 = performance.now()
   try {
     const blob = await exportZip({
       format: format.value,
       quality: quality.value,
-      template: state.template,
-      people: people.value,
-      assets,
-      overrides: state.overrides,
+      ...snap,
       onProgress: (d, t, name) => { done.value = d; total.value = t; current.value = name },
       isCancelled: () => cancelled,
     })
@@ -79,7 +77,7 @@ function close() { if (phase.value !== 'running') show.value = false }
         <h2 class="text-[17px] font-bold">匯出全部圖片</h2>
         <button v-if="phase !== 'running'" class="btn btn-sm btn-icon border-transparent bg-transparent" @click="close"><Icon name="close" :size="16" /></button>
       </div>
-      <p class="text-[13px] text-muted">共 {{ people.length }} 張，每張 {{ sizeLabel }} 像素，打包成一個 zip 檔，檔名是「編號-姓名」。</p>
+      <p class="text-[13px] text-muted">共 {{ phase === 'running' || phase === 'done' ? total : people.length }} 張，每張 {{ sizeLabel }} 像素，打包成一個 zip 檔，檔名是「編號-姓名」。</p>
 
       <template v-if="phase === 'idle' || phase === 'cancelled' || phase === 'error'">
         <div class="section-title">圖片格式</div>
@@ -108,7 +106,7 @@ function close() { if (phase.value !== 'running') show.value = false }
         <div class="mt-6" data-testid="export-progress">
           <n-progress type="line" :percentage="percent" :height="14" :show-indicator="false" processing color="#94560c" />
           <div class="mt-2 flex justify-between text-[13px]"><span class="tabular-nums">{{ done }} / {{ total }}</span><span class="max-w-[300px] truncate text-muted">{{ current }}</span></div>
-          <p class="mt-3 text-[12px] text-muted">請先不要關掉這個分頁。圖片很大時會花一點時間。</p>
+          <p class="mt-3 text-[12px] text-muted">請先不要關掉這個分頁。這次匯出的是按下時的內容，之後改的下次匯出才算。</p>
         </div>
         <div class="mt-5 flex justify-end"><button class="btn" data-testid="export-cancel" @click="cancel">取消</button></div>
       </template>

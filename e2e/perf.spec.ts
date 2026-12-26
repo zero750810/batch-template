@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
 import * as fs from 'node:fs'
-import { readZip, watchExternalRequests, webpSize } from './helpers'
+import { readZip, watchExternalRequests, webpSize, openApp } from './helpers'
 
 /** 效能：200 人 × 1440×2160 的 WebP 匯出（目標：一般筆電 3 分鐘內）。結果印在終端機。 */
 test('效能：200 張 1440×2160 匯出秒數', async ({ page }) => {
   test.setTimeout(600_000)
   const external = watchExternalRequests(page)
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('start-blank').waitFor()
   await page.evaluate(() => (window as any).__bt.loadDemo({ count: 200 }))
   await expect(page.getByTestId('welcome')).toHaveCount(0)

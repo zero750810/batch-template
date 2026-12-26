@@ -3,10 +3,10 @@ import { computed, ref } from 'vue'
 import { NDropdown, NSelect, NSwitch, useDialog, useMessage } from 'naive-ui'
 import { issueCount, issuesState } from '../issuesStore'
 import { usePackageIn } from '../usePackageIn'
-import { editTemplate, resetOverrides, showWall, withBusy, clearEverything, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
+import { editTemplate, resetOverrides, showWall, withBusy, clearEvent, leaveEvent, track, currentPerson, gotoPerson, hasOverride, people, photoMatch, state, templateFromFile, templateToFile } from '../store'
 import Icon from './Icon.vue'
 
-defineProps<{ home: boolean }>()
+defineProps<{ home: boolean; picking: boolean }>()
 const emit = defineEmits<{ export: [] }>()
 const message = useMessage()
 const dialog = useDialog()
@@ -19,6 +19,17 @@ function onPhoto(e: Event) {
   const f = el.files?.[0]
   el.value = ''
   if (currentPerson.value) void givePhoto(currentPerson.value.id, f)
+}
+async function switchEvent() {
+  if (await leaveEvent()) return
+  dialog.warning({
+    title: '剛剛的變動沒有存到',
+    content: '瀏覽器空間不夠，或是存不進去。現在離開，沒存到的部分會不見。可以先留在這一場，用「匯出全部」或「下載模板檔」留一份。',
+    // 亮起來的是安全的那顆，手快按下去也不會掉東西
+    positiveText: '留在這一場',
+    negativeText: '仍要離開',
+    onNegativeClick: () => { void leaveEvent(true) },
+  })
 }
 const hasPhotoLayer = computed(() => state.template.layers.some((l) => l.type === 'photo'))
 function onPack(e: Event) {
@@ -82,8 +93,7 @@ async function onTemplateFile(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   try {
-    const text = await f.text()
-    await withBusy('正在載入模板檔…', () => templateFromFile(text))
+    await track(withBusy('正在載入模板檔…', async () => templateFromFile(await f.text())))
     message.success('已載入模板檔')
   } catch (err) {
     message.error((err as Error).message)
@@ -91,11 +101,11 @@ async function onTemplateFile(e: Event) {
 }
 function restart() {
   dialog.warning({
-    title: '清除全部重新開始？',
-    content: '模板、名單、照片和單人微調都會被清掉，而且無法復原。建議先按「下載模板檔」留一份備份。',
+    title: `把「${state.eventName}」清空重做？`,
+    content: '這一場的模板、名單、照片和單人微調都會被清掉，而且無法復原。其他場活動不受影響。建議先按「下載模板檔」留一份備份。',
     positiveText: '清除全部',
     negativeText: '先不要',
-    onPositiveClick: async () => { await clearEverything(); message.success('已清除') },
+    onPositiveClick: async () => { await clearEvent(); message.success('已清除') },
   })
 }
 
@@ -114,21 +124,26 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
     <div class="flex h-12 items-center gap-6 bg-chrome px-4 text-[#efe7d4]">
       <div class="flex items-center gap-2.5">
         <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2c261d" stroke="#e9c46a" stroke-opacity=".5" /><rect x="7" y="6" width="12" height="16" rx="2" fill="none" stroke="#e9c46a" stroke-width="2" /><rect x="13" y="10" width="12" height="16" rx="2" fill="#e9c46a" /></svg>
-        <span class="text-[15px] font-bold tracking-wide">批次套版</span>
+        <span class="text-[15px] font-bold tracking-wide whitespace-nowrap">批次套版</span>
       </div>
-      <nav v-if="!home" class="flex items-center gap-1" aria-label="步驟">
+      <div v-if="!picking" class="-ml-3 flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" class="text-white/40">/</span>
+        <span class="max-w-52 min-w-[5em] truncate text-[14px] font-bold text-gold" :title="state.eventName" data-testid="event-current">{{ state.eventName }}</span>
+        <button class="btn btn-sm btn-dark shrink-0" data-testid="event-switch" @click="switchEvent">換一場活動</button>
+      </div>
+      <nav v-if="!home && !picking" class="flex items-center gap-1" aria-label="步驟">
         <template v-for="(s, i) in steps" :key="s.n">
-          <button class="flex items-center gap-2 rounded-md px-2.5 py-1 text-[13px] transition hover:bg-white/10" :class="activeStep === s.tab ? 'bg-white/10' : ''" :data-testid="`step-${s.n}`" @click="gotoStep(s.tab)">
+          <button class="flex items-center gap-2 rounded-md px-2.5 py-1 text-[13px] transition hover:bg-white/10" :class="activeStep === s.tab ? 'bg-white/10' : ''" :data-testid="`step-${s.n}`" :title="s.label" :aria-label="s.label" @click="gotoStep(s.tab)">
             <span class="grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold" :class="s.done ? 'bg-gold text-[#2a1d08]' : 'border border-white/30 text-white/70'">
               <Icon v-if="s.done" name="check" :size="12" />
               <template v-else>{{ s.n }}</template>
             </span>
-            <span :class="s.done ? 'text-white' : 'text-white/70'">{{ s.label }}</span>
+            <span class="hidden whitespace-nowrap min-[1200px]:inline" :class="s.done ? 'text-white' : 'text-white/70'">{{ s.label }}</span>
           </button>
           <span v-if="i < steps.length - 1" class="h-px w-5 bg-white/20" />
         </template>
       </nav>
-      <div v-if="!home" class="ml-auto flex items-center gap-2">
+      <div v-if="!home && !picking" class="ml-auto flex items-center gap-2">
         <button class="btn btn-dark" data-testid="open-package" @click="packInput?.click()"><Icon name="upload" :size="15" />放入整包</button>
         <n-dropdown :options="menu" trigger="click" @select="onMenu">
           <button class="btn btn-dark" data-testid="template-menu"><Icon name="layers" :size="15" />模板檔</button>
@@ -154,7 +169,7 @@ const canExport = computed(() => people.value.length > 0 && state.template.layer
       </div>
       <input ref="photoInput" type="file" accept="image/png,image/webp,image/jpeg" class="hidden" data-testid="focus-photo-input" @change="onPhoto" />
     </div>
-    <div v-else-if="!home" class="flex h-12 items-center gap-3 border-b border-line bg-panel px-4">
+    <div v-else-if="!home && !picking" class="flex h-12 items-center gap-3 border-b border-line bg-panel px-4">
       <div class="flex overflow-hidden rounded-md border border-line bg-white" role="group" aria-label="看全部或單張">
         <button class="h-7 px-3 text-[13px] transition disabled:opacity-45" :class="state.view === 'wall' ? 'bg-accent font-bold text-white' : 'hover:bg-accent-soft'" :aria-pressed="state.view === 'wall'" :disabled="!canWall" data-testid="view-wall" @click="showWall">全部</button>
         <button class="h-7 border-l border-line px-3 text-[13px] transition" :class="state.view === 'edit' ? 'bg-accent font-bold text-white' : 'hover:bg-accent-soft'" :aria-pressed="state.view === 'edit'" data-testid="view-edit" @click="state.view = 'edit'">單張</button>

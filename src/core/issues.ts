@@ -44,12 +44,18 @@ export interface IssueInput {
   assets: Assets
   /** 名單裡有資料、卻一個獎都沒讀到的工作表名 */
   unreadAwardSheet?: string
+  /** 按過「照片沒錯」的（見 okPhotoKey） */
+  okPhotos?: string[]
+  /** 照片每放一次換一個，同檔名換了內容要重新確認 */
+  photoRev?: (file: string) => string | undefined
   /** 獎牌圖庫的檔名 */
   medalFiles: string[]
   overrides: Record<string, PersonOverrides>
   /** 讓出執行權，避免畫面卡住；回傳 false 表示這次檢查已過期，中止 */
   yieldNow?: () => Promise<boolean>
 }
+
+export const okPhotoKey = (personName: string, file: string, rev = '') => `${personName}\n${file}\n${rev}`
 
 const nameOf = (p: Person) => `${p.id} ${p.name}`.trim()
 
@@ -70,7 +76,7 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   for (const p of people) {
     const file = match.byPerson[p.id]
     const other = file && otherNameInFile(p, file, people)
-    if (other) out.push({ key: `wrongName:${p.id}`, kind: 'wrongName', personId: p.id, title: nameOf(p), detail: `照片檔名寫的是「${other}」，請確認是不是這個人的照片` })
+    if (other && !inp.okPhotos?.includes(okPhotoKey(p.name, file!, inp.photoRev?.(file!)))) out.push({ key: `wrongName:${p.id}`, kind: 'wrongName', personId: p.id, title: nameOf(p), detail: `照片檔名寫的是「${other}」，請確認是不是這個人的照片` })
   }
   for (const m of match.multi) {
     const names = m.personIds.map((id) => people.find((x) => x.id === id)).filter(Boolean).map((p) => p!.name).join('、')
@@ -83,9 +89,9 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   // 版型沒有獎牌區就用不到獎項，不必提
   const hasMedalArea = inp.template.layers.some((l) => l.type === 'medal' && l.visible)
   if (people.length && hasMedalArea && inp.unreadAwardSheet) {
-    out.push({ key: 'noAwards', kind: 'noAwards', title: `工作表「${inp.unreadAwardSheet}」`, detail: '這張工作表有資料，但沒有讀到任何獎項。獎項請放在名為「獎項」的工作表，欄名用「編號」和「獎項」' })
+    out.push({ key: 'noAwards', kind: 'noAwards', title: `工作表「${inp.unreadAwardSheet}」`, detail: '這張工作表有資料，但沒有讀到任何獎項。請到「名單與照片」選獎項在哪一張表、哪一欄' })
   } else if (people.length && hasMedalArea && inp.medalFiles.length && people.every((p) => !p.awards.length)) {
-    out.push({ key: 'noAwards', kind: 'noAwards', title: '全部的人都沒有獎', detail: '版型有獎牌區、獎牌圖庫也有圖，但名單上沒有任何人有獎。請確認名單的「獎項」工作表' })
+    out.push({ key: 'noAwards', kind: 'noAwards', title: '全部的人都沒有獎', detail: '版型有獎牌區、獎牌圖庫也有圖，但名單上沒有任何人有獎。請到「名單與照片」選獎項在哪一張表、哪一欄' })
   }
   const mm = matchMedals(people, inp.medalFiles)
   for (const m of mm.missing) {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { zipSync } from 'fflate'
-import { makePng, xlsxBuffer } from './helpers'
+import { makePng, xlsxBuffer, openApp } from './helpers'
 
 const face = (rgb: [number, number, number]) => makePng(60, 80, (x) => [...rgb, x < 30 ? 255 : 0])
 
@@ -20,7 +20,7 @@ const openIssues = async (page: Page) => {
 }
 
 test('照片檔名寫的是別人的姓名：列為問題', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(custom([['編號', '姓名'], ['001', '王乙'], ['002', '王甲']], ['001-王甲.png', '002-正面.png']))
   await expect(page.getByTestId('card-001')).toContainText('照片可能放錯人')
   await openIssues(page)
@@ -30,7 +30,7 @@ test('照片檔名寫的是別人的姓名：列為問題', async ({ page }) => 
 })
 
 test('有獎項資料卻一個都沒讀到、或有獎牌區卻全體沒獎：算一個問題', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(custom([['編號', '姓名'], ['001', '甲']], ['001-甲.png'], [['編號', '得什麼'], ['001', '金獎']], ['金獎.png']))
   await openIssues(page)
   await expect(page.getByTestId('issue-noAwards')).toContainText('工作表「獎項」')
@@ -45,7 +45,7 @@ test('有獎項資料卻一個都沒讀到、或有獎牌區卻全體沒獎：�
 })
 
 test('同一批放進同名照片：提示只用最後一張，張數不重複算；分次放不警告', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(custom([['編號', '姓名'], ['001', '甲']], []))
   await page.getByTestId('view-edit').click()
   await page.getByTestId('tab-data').click()
@@ -61,7 +61,7 @@ test('同一批放進同名照片：提示只用最後一張，張數不重複�
 })
 
 test('改編號欄：單人微調和目前選的人跟著同一列，不會跑到別人身上', async ({ page }) => {
-  await page.goto('/')
+  await openApp(page)
   await page.getByTestId('welcome-package-input').setInputFiles(custom([['編號', '姓名', '代碼'], ['001', '甲', 'B2'], ['002', '乙', '001']], []))
   await page.getByTestId('view-edit').click()
   await page.getByTestId('tab-data').click()
