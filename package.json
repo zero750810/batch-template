@@ -12,7 +12,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "check": "pnpm typecheck && pnpm test",
-    "check:changed": "pnpm check",
+    "check:changed": "node scripts/check-changed.mjs",
     "demo:xlsx": "node scripts/make-demo-xlsx.ts"
   },
   "dependencies": {

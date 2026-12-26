@@ -16,7 +16,8 @@ Vue 3 + Vite + TypeScript + Naive UI + Tailwind v4；畫布 Konva（直接用，
 
 ## 驗證指令
 ```
-pnpm check          # vue-tsc 型別 + vitest 單元測試
+pnpm check:changed  # 平常用這個：型別＋只跑改到的和用到它的（單元與畫面測試，對照表在 scripts/check-changed.mjs）
+pnpm check          # 型別 + 整套單元測試；只在升級整個系統都在用的套件時跑，另有每週週測
 pnpm build
 pnpm e2e            # Playwright（會自己 build + preview）
 ```
@@ -24,7 +25,7 @@ pnpm e2e            # Playwright（會自己 build + preview）
 
 ## 合併與上線
 `main` 是已合併、還沒上線的；`release` 是目前上線的版本。推動 `release` 就由 `.github/workflows/deploy.yml` 部署。
-- 合併到 `main`：網站不變。開 PR 前先在本機跑完上面的驗證（GitHub 上不檢查）。
+- 合併到 `main`：網站不變。開 PR 前先在本機跑過 `pnpm check:changed` 和 `pnpm build`（GitHub 上不檢查）。
 - 還沒上線的有哪些：`git fetch origin && git log --first-parent origin/release..origin/main`。
 - 上線：先對要上線的那一版重新安裝、打包一次，再用白話列出這批改了什麼。維護者明確說「上線」後，只推他同意的那一版：`git push origin <提交編號>:release`（不加強制）。
 - 部署失敗：重跑那一次（Re-run），不要重跑更早的紀錄，會把舊版蓋上去。
