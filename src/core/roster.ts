@@ -175,14 +175,44 @@ const unwrapText = (s: string) => {
   return m ? m[1].replace(/""/g, '"') : s
 }
 
+export const MAX_PEOPLE = 5000
+const MAX_CELLS = 2_000_000
+
+/** message 直接給使用者看 */
+export class RosterError extends Error {}
+
+/**
+ * 工作表「宣告」的範圍可能大得離譜（A1:XFD1048576，實際只有幾格），照著跑會卡死。
+ * 所以只看真的有字的格子：用到哪幾列、哪幾欄，就只讀那些。
+ */
+function sheetValues(ws: XLSX.WorkSheet): string[][] {
+  const rows = new Set<number>(), cols = new Set<number>()
+  for (const key in ws) {
+    if (key.startsWith('!')) continue
+    const { v } = ws[key] as XLSX.CellObject
+    if (v === undefined || String(v).trim() === '') continue
+    const { r, c } = XLSX.utils.decode_cell(key)
+    rows.add(r); cols.add(c)
+  }
+  if (rows.size * cols.size > MAX_CELLS) throw new RosterError('名單檔的內容太多，請刪掉用不到的列和欄再放一次')
+  const sorted = (s: Set<number>) => [...s].sort((a, b) => a - b)
+  const cs = sorted(cols)
+  return sorted(rows).map((r) => cs.map((c) => {
+    const cell = ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined
+    return cell?.v === undefined ? '' : XLSX.utils.format_cell(cell)
+  }))
+}
+
 /** 瀏覽器端：讀 xlsx / csv 檔 */
 export async function readRosterFile(file: File): Promise<ParsedRoster> {
   const buf = await file.arrayBuffer()
   const isCsv = /\.(csv|txt)$/i.test(file.name)
   const wb = isCsv ? XLSX.read(decodeCsv(buf), { type: 'string', raw: true }) : XLSX.read(buf, { type: 'array' })
   const sheets: Sheet[] = wb.SheetNames.map((name) => {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, raw: false, defval: '' }) as string[][]
+    const rows = sheetValues(wb.Sheets[name])
     return { name, rows: isCsv ? rows.map((r) => r.map((c) => unwrapText(String(c)))) : rows }
   })
-  return parseSheets(sheets)
+  const roster = parseSheets(sheets)
+  if (roster.rows.length > MAX_PEOPLE) throw new RosterError(`名單超過 ${MAX_PEOPLE} 人（這份有 ${roster.rows.length} 人），請分成幾份，一次放一份`)
+  return roster
 }

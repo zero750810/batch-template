@@ -3,13 +3,13 @@ import { ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { loadDemo } from '../core/demo'
 import { AI_PROMPT } from '../site'
-import { state, templateFromFile, track, withBusy } from '../store'
+import { state } from '../store'
 import { copyText, usePackageIn } from '../usePackageIn'
 import Icon from './Icon.vue'
 
 const emit = defineEmits<{ blank: [] }>()
 const message = useMessage()
-const { takeList } = usePackageIn()
+const { takeList, loadTemplateFile } = usePackageIn()
 const busy = ref(false)
 const copied = ref(false)
 const over = ref(false)
@@ -43,12 +43,7 @@ async function onTemplateFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
-  try {
-    await track(withBusy('正在載入模板檔…', async () => templateFromFile(await f.text())))
-    message.success('已載入模板檔')
-  } catch (err) {
-    message.error((err as Error).message)
-  }
+  await loadTemplateFile(f)
 }
 </script>
 

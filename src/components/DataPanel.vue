@@ -4,7 +4,8 @@ import { NSelect, useMessage } from 'naive-ui'
 import { demoMedalZip } from '../core/demo-medals'
 import { normalizeMedalName, stemOf } from '../core/medalmatch'
 import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, rosterSheetName, setAwardPick, setIdColumn, state } from '../store'
-import { defaultAwardPick, headersOf } from '../core/roster'
+import { refused } from '../core/packageZip'
+import { defaultAwardPick, headersOf, RosterError } from '../core/roster'
 import { usePackageIn } from '../usePackageIn'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
@@ -34,7 +35,7 @@ async function onRoster(files: File[]) {
     await importRosterFile(files[0])
     message.success(`已匯入 ${people.value.length} 人`)
   } catch (e) {
-    message.error('這個檔案讀不進來，請確認是 Excel（.xlsx）或 CSV 檔')
+    message.error(e instanceof RosterError ? e.message : '這個檔案讀不進來，請確認是 Excel（.xlsx）或 CSV 檔', { duration: 8000, closable: true })
     console.error(e)
   }
 }
@@ -53,9 +54,10 @@ const medalUsers = (file: string) => {
 const unusedSet = computed(() => new Set(medalMatch.value.unused))
 async function onMedals(files: File[]) {
   try {
-    const n = await addMedalFiles(files)
-    if (!n) message.warning('沒有找到圖片檔，獎牌圖請用 PNG、WebP 或 JPG')
-    else message.success(`已放入 ${n} 張獎牌圖`)
+    const { count, bad } = await addMedalFiles(files)
+    if (bad.length) message.error(`${refused(bad)}（壞掉打不開的也不收）`, { duration: 8000, closable: true })
+    if (count) message.success(`已放入 ${count} 張獎牌圖`)
+    else if (!bad.length) message.warning('沒有找到圖片檔，獎牌圖請用 PNG、WebP 或 JPG')
   } catch (e) {
     message.error('有獎牌圖讀不進來')
     console.error(e)
