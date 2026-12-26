@@ -31,3 +31,5 @@ pnpm e2e            # Playwright（會自己 build + preview）
 - 退回，或急著修又不想帶上其他還沒上線的：從 `release` 開分支，還原或修好，維護者同意後推上 `release`，再合併回 `main`。不用強制推送。
 
 領域名詞與驗證方式見 `docs/領域筆記/README.md`。
+
+做畫面或改資料結構前先讀 `docs/做事原則.md`。
