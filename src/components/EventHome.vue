@@ -8,7 +8,13 @@ const reuse = ref(false)
 const hint = ref('')
 const asking = ref<string | null>(null)
 const working = ref(false)
-const last = computed(() => state.events[0])
+/** 沿用哪一場的版型；null＝沒挑過，用上一次打開的那場（清單已照打開時間排） */
+const picked = ref<string | null>(null)
+const source = computed(() => state.events.find((e) => e.id === picked.value) ?? state.events[0])
+function pick(e: Event) {
+  picked.value = (e.target as HTMLSelectElement).value
+  reuse.value = true // 挑了就是要用，不用再去打勾
+}
 
 async function run(fn: () => Promise<void>) {
   if (working.value) return
@@ -21,7 +27,7 @@ async function run(fn: () => Promise<void>) {
 function create() {
   if (!name.value.trim()) { hint.value = '請先打活動名稱。'; return }
   void run(async () => {
-    if (!(await createEvent(name.value, reuse.value && last.value ? last.value.id : null))) hint.value = '已經有這一場了。要繼續做，請點下面那一場；要開新的，換個名稱。'
+    if (!(await createEvent(name.value, reuse.value && source.value ? source.value.id : null))) hint.value = '已經有這一場了。要繼續做，請點下面那一場；要開新的，換個名稱。'
   })
 }
 function enter(e: KeyboardEvent) {
@@ -52,10 +58,16 @@ function when(t: number) {
           <button class="btn btn-gold !h-12 !px-7 !text-[15px]" :disabled="working" data-testid="event-create" @click="create">開始</button>
         </div>
         <p v-if="hint" role="alert" class="mt-2.5 text-[13px] text-[#ffb59c]" data-testid="event-hint">{{ hint }}</p>
-        <label v-if="last" class="mt-2 flex min-h-11 cursor-pointer items-center gap-2.5 text-[13px] text-[#e6d9c2]">
-          <input v-model="reuse" type="checkbox" class="h-5 w-5 accent-[#e8c065]" data-testid="event-reuse" />
-          <span>沿用「{{ last.name }}」的版型（只帶版型，名單和照片不會帶過來）</span>
-        </label>
+        <div v-if="source" class="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[#e6d9c2]">
+          <label class="flex min-h-11 cursor-pointer items-center gap-2.5">
+            <input v-model="reuse" type="checkbox" class="h-5 w-5 accent-[#e8c065]" data-testid="event-reuse" />
+            <span>{{ state.events.length > 1 ? '沿用版型' : `沿用「${source.name}」的版型` }}</span>
+          </label>
+          <select v-if="state.events.length > 1" :value="source.id" aria-label="沿用哪一場的版型" class="h-11 max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-white/30 bg-[#17130e] px-3 text-[13px] text-[#f7efdb]" data-testid="event-reuse-from" @change="pick">
+            <option v-for="e in state.events" :key="e.id" :value="e.id">{{ e.name }}</option>
+          </select>
+          <span class="text-[#cdc2ab]">只帶版型，名單和照片不會帶過來</span>
+        </div>
       </div>
 
       <template v-if="state.events.length">
