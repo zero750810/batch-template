@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchPhotos, photosToReplace } from './photos'
+import { matchPhotos, otherNameInFile, photosToReplace } from './photos'
 import type { Person } from './types'
 
 const P = (id: string, name: string, extra: Record<string, string> = {}): Person => ({ id, name, fields: { 編號: id, 姓名: name, ...extra }, awards: [] })
@@ -74,4 +74,34 @@ it('編號互為開頭（1 和 1-2）時，照片歸編號較長的那個', () =
 it('只差大小寫的兩個檔，名單寫哪個就用哪個', () => {
   expect(matchPhotos([P('1', '甲', { 照片檔名: 'A.png' })], ['A.PNG', 'A.png']).byPerson).toEqual({ '1': 'A.png' })
   expect(matchPhotos([P('1', '甲', { 照片檔名: 'A.PNG' })], ['A.PNG', 'A.png']).byPerson).toEqual({ '1': 'A.PNG' })
+})
+
+describe('照片檔名寫的是別人的姓名', () => {
+  const people = [P('001', '王小明'), P('002', '王甲'), P('003', '王小'), P('004', 'John Smith')]
+  const of = (i: number, file: string) => otherNameInFile(people[i], file, people)
+  it('去掉編號後某一段完全等於另一人的姓名', () => {
+    expect(of(0, '001-王甲.png')).toBe('王甲')
+    expect(of(0, '001_王甲(2).jpg')).toBe('王甲')
+    expect(of(0, '001-John Smith.png')).toBe('John Smith')
+    expect(of(2, '003-王小明.png')).toBe('王小明') // 本人姓名是別人的一部分
+  })
+  it('不是別人的姓名就不警告；有本人姓名（合照、註記）也不警告', () => {
+    for (const f of ['001-正面.png', '001-Ming.png', '001-王小明(2).png', '001.png', '001-王甲的同事.png', '001-王小明-王甲.png', '001-王小明合照 王甲.png']) expect(of(0, f), f).toBeNull()
+  })
+})
+
+describe('照片檔名欄裡有小數點', () => {
+  it('先用整格文字比對去掉副檔名的檔名', () => {
+    expect(matchPhotos([P('1', '甲', { 照片檔名: '王.小明' })], ['王.png', '王.小明.png']).byPerson).toEqual({ '1': '王.小明.png' })
+    expect(matchPhotos([P('1', '甲', { 照片檔名: '2024.05.01' })], ['2024.05.png', '2024.05.01.jpg']).byPerson).toEqual({ '1': '2024.05.01.jpg' })
+  })
+  it('只有 png、jpg、jpeg、webp 算副檔名', () => {
+    expect(matchPhotos([P('1', '甲', { 照片檔名: 'No.7' })], ['No.png']).missing).toEqual(['1'])
+    expect(matchPhotos([P('1', '甲', { 照片檔名: 'a.JPEG' })], ['a.png']).byPerson).toEqual({ '1': 'a.png' })
+  })
+  it('換照片時同樣比整格文字', () => {
+    const people = [P('1', '甲', { 照片檔名: '王.小明' })]
+    expect(photosToReplace(people, ['王.小明.png', '1-甲.png'])).toEqual([])
+    expect(photosToReplace(people, ['王.png', '1-甲.png'])).toEqual([{ personId: '1', file: '1-甲.png' }])
+  })
 })

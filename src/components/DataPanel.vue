@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { NSelect, useMessage } from 'naive-ui'
 import { demoMedalZip } from '../core/demo-medals'
 import { normalizeMedalName, stemOf } from '../core/medalmatch'
-import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, state } from '../store'
+import { addBoundText, addMedalFiles, addPhotoFiles, assetUrl, gotoPerson, importRosterFile, medalMatch, orphanAwards, people, photoMatch, removeAllMedals, removeAllPhotos, removeMedal, removePhoto, setIdColumn, state } from '../store'
 import { usePackageIn } from '../usePackageIn'
 import DropZone from './DropZone.vue'
 import Icon from './Icon.vue'
@@ -84,7 +84,7 @@ async function downloadDemoMedals() {
       <div class="font-bold">{{ state.rosterName }}</div>
       <div class="mt-0.5 text-muted">共 {{ people.length }} 人，獎項 {{ awardCount }} 筆</div>
       <div class="mt-2 grid grid-cols-2 gap-2">
-        <div><span class="field-label">哪一欄是編號</span><n-select size="small" :options="colOptions" :value="state.idColumn" clearable placeholder="沒有（用列號）" @update:value="(v: string | null) => (state.idColumn = v)" /></div>
+        <div><span class="field-label">哪一欄是編號</span><n-select size="small" :options="colOptions" :value="state.idColumn" clearable placeholder="沒有（用列號）" @update:value="setIdColumn" /></div>
         <div><span class="field-label">哪一欄是姓名</span><n-select size="small" :options="colOptions" :value="state.nameColumn" @update:value="(v: string | null) => (state.nameColumn = v)" /></div>
       </div>
       <div class="mt-3 text-[12px] text-muted">按「放到畫面」就會新增一個顯示這一欄的文字：</div>

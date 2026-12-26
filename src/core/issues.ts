@@ -1,9 +1,9 @@
 import { ensureFonts, PHOTO_UPSCALE_LIMIT, renderPerson, type Assets } from './render'
 import type { Award, Person, PersonOverrides, Template } from './types'
-import type { PhotoMatch } from './photos'
+import { otherNameInFile, type PhotoMatch } from './photos'
 import { matchMedals } from './medalmatch'
 
-export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId' | 'dupId' | 'missingMedal' | 'unusedMedal'
+export type IssueKind = 'missingPhoto' | 'opaquePhoto' | 'lowRes' | 'textOverflow' | 'orphanAward' | 'multiPhoto' | 'unusedPhoto' | 'blankId' | 'dupId' | 'missingMedal' | 'unusedMedal' | 'wrongName' | 'noAwards'
 
 export interface Issue {
   key: string
@@ -28,6 +28,8 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   dupId: '編號重複',
   missingMedal: '找不到獎牌圖',
   unusedMedal: '獎牌圖沒有人用到',
+  wrongName: '照片可能放錯人',
+  noAwards: '沒有讀到獎項',
 }
 
 /** 提醒類不影響成品，畫面上和錯誤分開顯示 */
@@ -40,6 +42,8 @@ export interface IssueInput {
   photoMeta: (personId: string) => { name: string; opaque: boolean; width: number; height: number } | undefined
   orphanAwards: { id: string; award: Award }[]
   assets: Assets
+  /** 名單裡有資料、卻一個獎都沒讀到的工作表名 */
+  unreadAwardSheet?: string
   /** 獎牌圖庫的檔名 */
   medalFiles: string[]
   overrides: Record<string, PersonOverrides>
@@ -63,6 +67,11 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   for (const p of people) {
     if (p.idDup) out.push({ key: `dupid:${p.id}`, kind: 'dupId', personId: p.id, title: nameOf(p), detail: '名單上有別人用同一個編號，獎項會全部算給第一位。不同人請給不同編號；同一個人只留一列，獎項寫在「獎項」表' })
   }
+  for (const p of people) {
+    const file = match.byPerson[p.id]
+    const other = file && otherNameInFile(p, file, people)
+    if (other) out.push({ key: `wrongName:${p.id}`, kind: 'wrongName', personId: p.id, title: nameOf(p), detail: `照片檔名寫的是「${other}」，請確認是不是這個人的照片` })
+  }
   for (const m of match.multi) {
     const names = m.personIds.map((id) => people.find((x) => x.id === id)).filter(Boolean).map((p) => p!.name).join('、')
     out.push({ key: `multi:${m.file}`, kind: 'multiPhoto', personId: m.personIds[0], title: m.file, detail: `同一張照片對到 ${m.personIds.length} 個人：${names}` })
@@ -70,6 +79,13 @@ export async function computeIssues(inp: IssueInput): Promise<Issue[] | null> {
   for (const f of match.unused) out.push({ key: `unused:${f}`, kind: 'unusedPhoto', title: f, detail: '這張照片沒有對到名單上的任何人（檔名要以「編號-」開頭，或等於姓名）' })
   for (const a of inp.orphanAwards) {
     out.push({ key: `orphan:${a.id}:${a.award.name}`, kind: 'orphanAward', title: `編號 ${a.id || '（空白）'}`, detail: `獎項「${a.award.name}」在名單裡找不到這個編號` })
+  }
+  // 版型沒有獎牌區就用不到獎項，不必提
+  const hasMedalArea = inp.template.layers.some((l) => l.type === 'medal' && l.visible)
+  if (people.length && hasMedalArea && inp.unreadAwardSheet) {
+    out.push({ key: 'noAwards', kind: 'noAwards', title: `工作表「${inp.unreadAwardSheet}」`, detail: '這張工作表有資料，但沒有讀到任何獎項。獎項請放在名為「獎項」的工作表，欄名用「編號」和「獎項」' })
+  } else if (people.length && hasMedalArea && inp.medalFiles.length && people.every((p) => !p.awards.length)) {
+    out.push({ key: 'noAwards', kind: 'noAwards', title: '全部的人都沒有獎', detail: '版型有獎牌區、獎牌圖庫也有圖，但名單上沒有任何人有獎。請確認名單的「獎項」工作表' })
   }
   const mm = matchMedals(people, inp.medalFiles)
   for (const m of mm.missing) {

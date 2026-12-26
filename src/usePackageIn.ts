@@ -68,7 +68,7 @@ export function usePackageIn() {
       if (imgs.length && state.view === 'wall') {
         const r = await addPhotoFiles(imgs)
         reportPhotos(r)
-        const lost = imgs.filter((f) => photoMatch.value.unused.includes(f.name)).length
+        const lost = new Set(imgs.map((f) => f.name).filter((n) => photoMatch.value.unused.includes(n))).size
         if (lost) message.warning(`${lost} 張照片對不到人，請在那個人的圖下面按「選照片」`, { duration: 6000 })
         return
       }
@@ -80,6 +80,7 @@ export function usePackageIn() {
     if (r.bad.length) message.error(`${r.bad.map((n) => `「${n}」`).join('')}打不開，請換一張${r.count ? '，其他已放入' : ''}`, { duration: 8000, closable: true })
     else if (r.count) message.success(`已放入 ${r.count} 張照片`)
     else message.warning('沒有找到圖片檔，照片請用 PNG、WebP 或 JPG')
+    if (r.same.total) message.warning(`${r.same.total} 張照片同名（${r.same.names.join('、')}），只用最後一張`, { duration: 8000, closable: true })
     if (!r.saved) warnSpace()
   }
   const warnSpace = () => message.warning('瀏覽器空間不夠，關掉分頁前請先下載', { duration: 10000, closable: true })

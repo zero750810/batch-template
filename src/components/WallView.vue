@@ -149,7 +149,7 @@ const problemsForAi = computed(() => `我把整包放進網站，網站說有這
     </section>
 
     <section v-if="looseIssues.length" class="mb-4 rounded-xl border border-line bg-panel p-4" data-testid="loose-issues">
-      <h2 class="text-[14px] font-bold">有 {{ looseIssues.length }} 項對不到人</h2>
+      <h2 class="text-[14px] font-bold">有 {{ looseIssues.length }} 項{{ looseIssues.some((i) => i.kind === 'noAwards') ? '要確認' : '對不到人' }}</h2>
       <ul class="scroll-thin mt-1.5 max-h-32 overflow-auto text-[13px] leading-relaxed">
         <li v-for="i in looseIssues" :key="i.key"><b>{{ i.title }}</b>　<span class="text-muted">{{ i.detail }}</span></li>
       </ul>
